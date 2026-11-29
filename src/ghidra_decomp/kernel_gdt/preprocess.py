@@ -36,7 +36,7 @@ def build_gcc_command(
     ]
 
     gcc_internal = subprocess.run(
-        ["gcc", "-print-file-name=include"],
+        ["gcc", "-print-file-name=include"],  # noqa: S603, S607
         capture_output=True,
         text=True,
         check=True,
@@ -65,15 +65,17 @@ def _run_gcc_e(
     amalgamation_path.write_text(amalgamation, encoding="utf-8")
     cmd = build_gcc_command(kernel_src, arch, amalgamation_path, compat_path)
     try:
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603
             cmd,
             capture_output=True,
             text=True,
             timeout=300,
             check=False,
         )
-    except FileNotFoundError:
-        raise KernelGdtError("gcc not found. Install gcc to preprocess kernel headers.")
+    except FileNotFoundError as e:
+        raise KernelGdtError(
+            "gcc not found. Install gcc to preprocess kernel headers."
+        ) from e
 
 
 def preprocess_headers(

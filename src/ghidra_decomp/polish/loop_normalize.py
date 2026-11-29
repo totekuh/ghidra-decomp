@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import tree_sitter as ts
+
 from ._parser import apply_edits, node_text, parse
 
 _NEGATE_OP = {"==": "!=", "!=": "==", "<": ">=", ">": "<=", "<=": ">", ">=": "<"}
@@ -27,7 +29,7 @@ def _negate_condition(text: str, node) -> str:
     return f"!({text})"
 
 
-def _is_simple_assignment(node) -> tuple[str, object] | None:
+def _is_simple_assignment(node: ts.Node) -> tuple[str, ts.Node] | None:
     """If node is `var = expr;`, return (var_name, assignment_expression)."""
     if node.type != "expression_statement":
         return None
@@ -167,7 +169,7 @@ def _while_to_for(c_code: str) -> str:
             if _var_assigned_in_body(loop_body, var_name, exclude_last=True):
                 continue
 
-            cond_inner = (
+            cond_inner: ts.Node = (
                 cond_node.named_children[0]
                 if cond_node.named_child_count > 0
                 else cond_node

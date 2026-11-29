@@ -315,7 +315,7 @@ def decompile_binary(
                     )
                 else:
                     hint = f"Failed to open program: {msg}"
-                raise click.ClickException(hint)
+                raise click.ClickException(hint) from e
 
             with stack:
                 program = flat_api.getCurrentProgram()

@@ -122,7 +122,7 @@ def write_indexes_and_manifest(
         "binary": input_identity["path"],
         "format": program.getExecutableFormat(),
         "architecture": lang.getProcessor().toString(),
-        "endian": lang.isBigEndian() and "big" or "little",
+        "endian": (lang.isBigEndian() and "big") or "little",
         "address_size": lang.getDefaultSpace().getSize(),
         "image_base": program.getImageBase().toString(),
         "num_functions": total,
@@ -257,7 +257,7 @@ def write_indexes_and_manifest(
             src_addr = _resolve_function(callgraph, reachable[0])
             dst_addr = _resolve_function(callgraph, reachable[1])
         except ValueError as e:
-            raise click.ClickException(str(e))
+            raise click.ClickException(str(e)) from e
         reached = _is_reachable(callgraph, src_addr, dst_addr)
         all_paths = _find_all_paths(callgraph, src_addr, dst_addr) if reached else []
         reach_result = {

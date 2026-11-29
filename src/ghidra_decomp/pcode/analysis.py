@@ -132,7 +132,7 @@ def _blocks(high_function, time_to_seq: dict[int, int]) -> list[dict[str, Any]]:
 def _find_back_edges(adjacency: dict[int, list[int]]) -> list[tuple[int, int]]:
     """Detect back-edges by iterative DFS over the block graph."""
     WHITE, GREY, BLACK = 0, 1, 2
-    color: dict[int, int] = {node: WHITE for node in adjacency}
+    color: dict[int, int] = dict.fromkeys(adjacency, WHITE)
     back: list[tuple[int, int]] = []
     for root in adjacency:
         if color[root] != WHITE:

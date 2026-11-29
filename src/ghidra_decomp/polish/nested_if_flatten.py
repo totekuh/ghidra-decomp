@@ -18,7 +18,7 @@ def _collect_conditions_and_body(if_node):
 
     Returns (conditions_texts, innermost_body_node) or None if pattern doesn't match.
     """
-    conditions = []
+    conditions: list[str] = []
     current = if_node
 
     while True:

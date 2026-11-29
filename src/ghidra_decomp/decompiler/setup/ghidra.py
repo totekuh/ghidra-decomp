@@ -21,15 +21,15 @@ def _start_pyghidra(ghidra_path: Path | None, vm_args: list[str] | None = None):
     """Import and start pyghidra, returning the module."""
     try:
         import pyghidra
-    except ImportError:
+    except ImportError as e:
         raise click.ClickException(
             "pyghidra is not installed. Install it with: pip install pyghidra\n"
             "pyghidra is bundled with Ghidra 12+."
-        )
+        ) from e
 
     if not pyghidra.started():
         try:
-            launcher = pyghidra.HeadlessPyGhidraLauncher(install_dir=ghidra_path)
+            launcher = pyghidra.HeadlessPyGhidraLauncher(install_dir=ghidra_path)  # type: ignore[arg-type]  # pyghidra accepts None for auto-detect
             if vm_args:
                 for arg in vm_args:
                     launcher.add_vmargs(arg)
@@ -41,7 +41,7 @@ def _start_pyghidra(ghidra_path: Path | None, vm_args: list[str] | None = None):
                     "\nSet GHIDRA_INSTALL_DIR or pass --ghidra-path "
                     "to your Ghidra installation."
                 )
-            raise click.ClickException(f"Failed to start Ghidra: {e}{hint}")
+            raise click.ClickException(f"Failed to start Ghidra: {e}{hint}") from e
     elif vm_args:
         import logging
 
@@ -82,11 +82,11 @@ def _parse_address(program, value: str, *, label: str, param_hint: str):
     """Parse an unsigned offset without passing a high-half integer through JPype."""
     try:
         addr_value = int(value, 0)
-    except ValueError:
+    except ValueError as e:
         raise click.BadParameter(
             f"Invalid {label} address: {value!r}. Use hex, decimal, or octal format.",
             param_hint=param_hint,
-        )
+        ) from e
     addr_space = program.getAddressFactory().getDefaultAddressSpace()
     if addr_value < 0 or addr_value >= 1 << addr_space.getSize():
         raise click.BadParameter(
@@ -99,7 +99,7 @@ def _parse_address(program, value: str, *, label: str, param_hint: str):
     except Exception as e:  # noqa: BLE001 - Java exceptions have no stable base class
         raise click.BadParameter(
             f"Invalid {label} address {value!r}: {e}", param_hint=param_hint
-        )
+        ) from e
     if address is None:
         raise click.BadParameter(
             f"Invalid {label} address: {value!r}.", param_hint=param_hint

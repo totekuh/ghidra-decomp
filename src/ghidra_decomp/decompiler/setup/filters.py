@@ -22,7 +22,7 @@ def compile_filters(
                 raise click.BadParameter(
                     f"Invalid regular expression {pattern!r}: {error}",
                     param_hint=f"'{option}'",
-                )
+                ) from error
         compiled.append(collected)
     return compiled[0], compiled[1]
 

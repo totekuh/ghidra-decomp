@@ -219,9 +219,9 @@ def _rva_to_file_offset(
 
 def _download(url: str) -> bytes | None:
     """Fetch a URL, returning bytes on success or None on error."""
-    request = Request(url, headers={"User-Agent": "ghidra-decomp"})
+    request = Request(url, headers={"User-Agent": "ghidra-decomp"})  # noqa: S310
     try:
-        with urlopen(request, timeout=30) as response:
+        with urlopen(request, timeout=30) as response:  # noqa: S310
             return response.read()
     except (HTTPError, URLError, OSError):
         return None
@@ -272,8 +272,8 @@ def _decompress_cab(cab_bytes: bytes) -> bytes | None:
     if not shutil.which("cabextract"):
         return None
     try:
-        result = subprocess.run(
-            ["cabextract", "-p", "-"],
+        result = subprocess.run(  # noqa: S603
+            ["cabextract", "-p", "-"],  # noqa: S607
             input=cab_bytes,
             capture_output=True,
             timeout=30,

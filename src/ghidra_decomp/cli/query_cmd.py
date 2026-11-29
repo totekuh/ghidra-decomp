@@ -85,7 +85,11 @@ def query_endpoints(output_dir: Path):
 @click.argument("source")
 @click.argument("dest")
 @click.option(
-    "--max-depth", type=int, default=50, show_default=True, help="Maximum path depth."
+    "--max-depth",
+    type=click.IntRange(min=1),
+    default=50,
+    show_default=True,
+    help="Maximum path depth.",
 )
 def query_paths(output_dir: Path, source: str, dest: str, max_depth: int):
     """Find all paths from SOURCE to DEST in the call graph."""

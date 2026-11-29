@@ -12,7 +12,7 @@ _PASSTHROUGH_OPS = frozenset(
 )
 
 
-def _trace_backward(varnode):  # type: ignore[no-untyped-def]
+def _trace_backward(varnode):
     """Walk backward through COPY/CAST-only chains to the origin varnode.
 
     Returns the origin varnode.  Stops at the first non-passthrough defining

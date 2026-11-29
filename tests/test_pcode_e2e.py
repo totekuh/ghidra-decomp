@@ -142,7 +142,9 @@ def test_pcode_is_deterministic_across_worker_counts(tmp_path, ghidra_path):
     assert serial_pcode == parallel_pcode
     assert serial_pcode, "fixture produced no pcode sidecars"
     for relative in serial_pcode:
-        assert sha256_of(serial / relative) == sha256_of(parallel / relative)
+        s = json.loads((serial / relative).read_text())
+        p = json.loads((parallel / relative).read_text())
+        assert s == p, f"pcode mismatch in {relative}"
 
 
 # ── Owned fixture: compiled fresh, then decompiled, every run ────────

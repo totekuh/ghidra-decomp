@@ -25,8 +25,8 @@ def _export_gzf(program, destination: Path) -> None:
         )
     try:
         domain_file.packFile(JavaFile(str(destination)), ConsoleTaskMonitor())
-    except Exception as e:  # noqa: BLE001 - Java exceptions have no stable base class
-        raise click.ClickException(f"Ghidra could not write {destination}: {e}")
+    except Exception as e:
+        raise click.ClickException(f"Ghidra could not write {destination}: {e}") from e
 
 
 def _export_cpp(program, destination: Path) -> None:
@@ -63,11 +63,11 @@ def _run_semgrep(config: str, corpus: Path, destination: Path) -> dict:
     ]
     click.echo(f"Scanning pseudocode with semgrep --config {config}")
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
-    except FileNotFoundError:
+        result = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603
+    except FileNotFoundError as e:
         raise click.ClickException(
             "semgrep is not installed. Install it with: pip install semgrep"
-        )
+        ) from e
     if not destination.is_file():
         raise click.ClickException(
             f"semgrep produced no SARIF output (exit {result.returncode}):\n"

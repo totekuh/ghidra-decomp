@@ -27,7 +27,7 @@ changes label visibility. Nothing is duplicated and no condition is mangled.
 from __future__ import annotations
 
 from ._parser import apply_edits, node_text, parse
-from .loop_normalize import _negate_condition
+from .prelude import negate_condition
 
 
 def _goto_target(goto_node) -> str | None:
@@ -102,7 +102,7 @@ def _collect_block_edits(block, source: str, edits: list) -> None:
             if cond_node.named_child_count > 0
             else cond_node
         )
-        negated = _negate_condition(node_text(inner), inner)
+        negated = negate_condition(node_text(inner), inner)
 
         if_line_start = _line_start(source, node.start_byte)
         label_line_start = _line_start(source, label_node.start_byte)

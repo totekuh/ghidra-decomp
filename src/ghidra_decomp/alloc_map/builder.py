@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 from ..pcode import (
     CALL_OPS,
@@ -81,8 +84,8 @@ def build_alloc_entries(
         call_seq = -1
         try:
             call_seq = op.getSeqnum().getTime()
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except Exception:
+            logger.debug("failed to get alloc call seqnum", exc_info=True)
 
         # For heuristic-matched callees, stash serialized args so the
         # wrapper post-pass can resolve the size without live Ghidra objects.

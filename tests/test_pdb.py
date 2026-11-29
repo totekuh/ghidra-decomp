@@ -45,10 +45,7 @@ def _build_pe_rsds_fixture(path: Path, *, pe32_plus: bool = True) -> None:
     coff = 0x84
     struct.pack_into("<H", buf, coff, 0x8664 if pe32_plus else 0x14C)  # Machine
     struct.pack_into("<H", buf, coff + 2, 1)  # NumberOfSections
-    if pe32_plus:
-        opt_size = 112 + 8 * 7  # base optional header + 7 data directories
-    else:
-        opt_size = 96 + 8 * 7
+    opt_size = 112 + 8 * 7 if pe32_plus else 96 + 8 * 7
     struct.pack_into("<H", buf, coff + 16, opt_size)  # SizeOfOptionalHeader
     struct.pack_into("<H", buf, coff + 18, 0x22)  # Characteristics
 

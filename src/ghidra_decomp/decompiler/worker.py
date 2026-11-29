@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -16,6 +17,8 @@ from ghidra_decomp.decompiler.constants import (
     STATUS_SUCCESS,
 )
 from ghidra_decomp.pcode import serialize_high_function_with_context
+
+logger = logging.getLogger(__name__)
 
 
 def _failure_comment(error: object) -> str:
@@ -133,7 +136,7 @@ def _decompile_one(
     """Decompile one function: outcome, error, C output, locals, pcode, alloc entries, wrapper info."""
     try:
         result = decomp.decompileFunction(func, timeout, monitor)
-    except Exception as e:  # noqa: BLE001 - isolate function failures
+    except Exception as e:  # noqa: BLE001
         return STATUS_FAILED, f"exception: {e}", "", [], None, None, None
 
     locals_ = _high_function_locals(result)
@@ -183,13 +186,16 @@ def _serialize_pcode(
         return None, None, None
     try:
         high_function = result.getHighFunction()
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.warning(
+            "Failed to get HighFunction for %s", func.getName(), exc_info=True
+        )
         return None, None, None
     try:
         payload, namer, ops_raw = serialize_high_function_with_context(
             high_function, func, program, schema_version=SCHEMA_VERSION
         )
-    except Exception as e:  # noqa: BLE001 - one function must not sink the run
+    except Exception as e:  # noqa: BLE001
         return (
             {
                 "function": func.getName(),
@@ -206,14 +212,18 @@ def _serialize_pcode(
             alloc_entries = build_alloc_entries(
                 high_function, func, program, namer, allocators or {}, ops_raw
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
+            logger.warning("alloc-map failed for %s", func.getName(), exc_info=True)
             alloc_entries = None
         if alloc_entries:
             try:
                 wrapper_candidate = build_wrapper_candidate(
                     alloc_entries, ops_raw, allocators or {}
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
+                logger.warning(
+                    "wrapper detection failed for %s", func.getName(), exc_info=True
+                )
                 wrapper_candidate = None
 
     return payload, alloc_entries, wrapper_candidate

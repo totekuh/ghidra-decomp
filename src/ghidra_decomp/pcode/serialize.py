@@ -26,12 +26,16 @@ def serialize_high_function_with_context(
     time_to_seq: dict[int, int] = {}
     ops: list[dict[str, Any]] = []
     for seq, op in enumerate(ops_raw):
-        time_to_seq[op.getSeqnum().getTime()] = seq
+        seqnum = op.getSeqnum()
+        if seqnum is not None:
+            time_to_seq[seqnum.getTime()] = seq
+        target = seqnum.getTarget() if seqnum is not None else None
+        addr = str(target.toString()) if target is not None else "unknown"
         output = op.getOutput()
         ops.append(
             {
                 "seq": seq,
-                "addr": str(op.getSeqnum().getTarget().toString()),
+                "addr": addr,
                 "op": str(op.getMnemonic()),
                 "output": _varnode_ref(output, namer) if output is not None else None,
                 "inputs": [_varnode_ref(vn, namer) for vn in _op_inputs(op)],

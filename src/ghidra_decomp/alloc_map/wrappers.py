@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 from ..pcode import op_inputs, space_name
 from .tracing import _varnode_key
@@ -12,7 +15,7 @@ _PASSTHROUGH_OPS = frozenset(
 )
 
 
-def _trace_backward(varnode):  # type: ignore[no-untyped-def]
+def _trace_backward(varnode):
     """Walk backward through COPY/CAST-only chains to the origin varnode.
 
     Returns the origin varnode.  Stops at the first non-passthrough defining
@@ -23,7 +26,8 @@ def _trace_backward(varnode):  # type: ignore[no-untyped-def]
     while True:
         try:
             key = _varnode_key(current)
-        except Exception:  # noqa: BLE001
+        except Exception:
+            logger.debug("failed to key varnode in backward trace", exc_info=True)
             return current
         if key in seen:
             return current
@@ -55,7 +59,10 @@ def _collect_param_varnodes(ops_raw: list) -> list[tuple]:
                 continue
             try:
                 key = _varnode_key(inp)
-            except Exception:  # noqa: BLE001, S112
+            except Exception:
+                logger.debug(
+                    "failed to key input varnode for param collection", exc_info=True
+                )
                 continue
             if key in seen:
                 continue
@@ -69,7 +76,8 @@ def _param_index_of(varnode, params: list[tuple]) -> int | None:
     """Return the positional index of a varnode among the function's parameters."""
     try:
         key = _varnode_key(varnode)
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.debug("failed to key varnode for param index lookup", exc_info=True)
         return None
     for i, p in enumerate(params):
         if p == key:
@@ -96,7 +104,10 @@ def _alloc_reaches_return_register(entry: dict[str, Any], ops_raw: list) -> bool
         try:
             if op.getSeqnum().getTime() <= call_seq:
                 continue
-        except Exception:  # noqa: BLE001, S112
+        except Exception:
+            logger.debug(
+                "failed to get op seqnum in return register check", exc_info=True
+            )
             continue
         mnemonic = str(op.getMnemonic())
         if mnemonic not in _PASSTHROUGH_OPS:
@@ -107,15 +118,21 @@ def _alloc_reaches_return_register(entry: dict[str, Any], ops_raw: list) -> bool
         try:
             inp_key = _varnode_key(inputs[0])
             cur_key = _varnode_key(current)
-        except Exception:  # noqa: BLE001, S112
+        except Exception:
+            logger.debug(
+                "failed to key varnodes in return register check", exc_info=True
+            )
             continue
         if inp_key == cur_key or inp_key in seen:
             out = op.getOutput()
             if out is not None:
                 try:
                     seen.add(_varnode_key(out))
-                except Exception:  # noqa: BLE001, S110
-                    pass
+                except Exception:
+                    logger.debug(
+                        "failed to key output varnode in return register check",
+                        exc_info=True,
+                    )
                 if space_name(out) == "register":
                     return True
                 current = out
@@ -128,8 +145,8 @@ def _find_alloc_call_op(ops_raw: list, call_seq: int):
         try:
             if op.getSeqnum().getTime() == call_seq:
                 return op
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except Exception:
+            logger.debug("failed to get op seqnum in call op search", exc_info=True)
     return None
 
 

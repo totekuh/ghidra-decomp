@@ -288,14 +288,14 @@ def publish_directory(
                     os.replace(output, staging)
                     fsync_directory(output.parent)
                     new_moved = False
-                except BaseException as error:  # noqa: BLE001 - preserve rollback state
+                except BaseException as error:  # noqa: BLE001
                     rollback_errors.append(error)
             if old_moved and backup is not None and not output.exists():
                 try:
                     os.replace(backup, output)
                     fsync_directory(output.parent)
                     old_moved = False
-                except BaseException as error:  # noqa: BLE001 - preserve rollback state
+                except BaseException as error:  # noqa: BLE001
                     rollback_errors.append(error)
             for rollback_error in rollback_errors:
                 publication_error.add_note(f"Rollback also failed: {rollback_error}")

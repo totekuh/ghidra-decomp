@@ -297,7 +297,7 @@ def decompile_binary(
                 flat_api = stack.enter_context(
                     pyghidra.open_program(str(snapshot), **open_kwargs)
                 )
-            except Exception as e:  # noqa: BLE001 - Java exceptions have no stable base class
+            except Exception as e:
                 stack.close()
                 msg = str(e)
                 if "No load spec found" in msg:
@@ -315,7 +315,7 @@ def decompile_binary(
                     )
                 else:
                     hint = f"Failed to open program: {msg}"
-                raise click.ClickException(hint)
+                raise click.ClickException(hint) from e
 
             with stack:
                 program = flat_api.getCurrentProgram()

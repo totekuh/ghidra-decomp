@@ -2,16 +2,66 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import re
 from pathlib import Path
 
 import click
+
+
+def _validate_regex(
+    ctx: click.Context, param: click.Parameter, value: tuple[str, ...]
+) -> tuple[str, ...]:
+    for pattern in value:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise click.BadParameter(f"invalid regex {pattern!r}: {exc}") from exc
+    return value
+
 
 from .. import __version__
 from ..decompiler import (
     decompile_binary,
     list_languages,
 )
+
+
+def _validate_hex_address(
+    ctx: click.Context,
+    param: click.Parameter,
+    value: str | None,
+) -> str | None:
+    """Validate that *value* is a parseable hex address string."""
+    if value is None:
+        return None
+    cleaned = value.removeprefix("0x").removeprefix("0X")
+    if not cleaned:
+        raise click.BadParameter(f"not a valid hex address: {value!r}")
+    try:
+        int(cleaned, 16)
+    except ValueError:
+        raise click.BadParameter(f"not a valid hex address: {value!r}") from None
+    return value
+
+
+def _validate_hex_address_multi(
+    ctx: click.Context,
+    param: click.Parameter,
+    value: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Validate each element in a ``multiple=True`` hex-address option."""
+    for v in value:
+        cleaned = v.removeprefix("0x").removeprefix("0X")
+        if not cleaned:
+            raise click.BadParameter(f"not a valid hex address: {v!r}")
+        try:
+            int(cleaned, 16)
+        except ValueError:
+            raise click.BadParameter(f"not a valid hex address: {v!r}") from None
+    return value
 
 
 def _build_json_summary(binary: Path, output: Path) -> dict:
@@ -104,12 +154,14 @@ def _build_json_summary(binary: Path, output: Path) -> dict:
     "--base-addr",
     type=str,
     default=None,
+    callback=_validate_hex_address,
     help="Rebase the binary to this address before analysis (e.g. 0x80000000).",
 )
 @click.option(
     "--entry",
     type=str,
     default=None,
+    callback=_validate_hex_address,
     help="Mark this address as the program entry point and disassemble from it "
     "before analysis (e.g. 0x31000). Useful for raw binaries.",
 )
@@ -151,12 +203,14 @@ def _build_json_summary(binary: Path, output: Path) -> dict:
 @click.option(
     "--include",
     multiple=True,
+    callback=_validate_regex,
     help="Export only functions whose name matches this regular expression. "
     "Repeatable; a function matching any pattern is kept.",
 )
 @click.option(
     "--exclude",
     multiple=True,
+    callback=_validate_regex,
     help="Skip functions whose name matches this regular expression. "
     "Repeatable; applied after --include.",
 )
@@ -192,6 +246,7 @@ def _build_json_summary(binary: Path, output: Path) -> dict:
 @click.option(
     "--function",
     multiple=True,
+    callback=_validate_hex_address_multi,
     help="Export the function at this entry address regardless of name "
     "filters (e.g. 00101234). Repeatable.",
 )
@@ -351,9 +406,10 @@ def main(
     Produces one .c file per function, plus JSON indexes for strings,
     call graph, imports, and exports.
     """
-    _original_echo = click.echo
+    _stdout_suppressor: contextlib.ExitStack | None = None
     if json_output:
-        click.echo = lambda *a, **kw: None  # type: ignore[assignment]
+        _stdout_suppressor = contextlib.ExitStack()
+        _stdout_suppressor.enter_context(contextlib.redirect_stdout(io.StringIO()))
     try:
         if list_langs:
             list_languages(ghidra_path=ghidra_path)
@@ -379,10 +435,35 @@ def main(
             except KernelGdtError as exc:
                 raise click.ClickException(str(exc)) from exc
             if json_output:
-                _original_echo(json.dumps(stats, indent=2))
+                if _stdout_suppressor is not None:
+                    _stdout_suppressor.close()
+                    _stdout_suppressor = None
+                click.echo(json.dumps(stats, indent=2))
             else:
                 click.echo(f"\nDone. {stats['types_count']} types exported to {output}")
             return
+
+        if kernel_src is None:
+            if arch is not None:
+                click.echo(
+                    "Warning: --arch has no effect without --build-kernel-gdt", err=True
+                )
+            if kernel_config is not None:
+                click.echo(
+                    "Warning: --kernel-config has no effect without --build-kernel-gdt",
+                    err=True,
+                )
+            if no_tree_headers:
+                click.echo(
+                    "Warning: --no-tree-headers has no effect without --build-kernel-gdt",
+                    err=True,
+                )
+
+        if alloc_map_config is not None and not alloc_map and not struct_map:
+            click.echo(
+                "Warning: --alloc-map-config has no effect without --alloc-map or --struct-map",
+                err=True,
+            )
 
         if binary is None:
             raise click.UsageError("Missing argument 'BINARY'.")
@@ -451,11 +532,15 @@ def main(
         )
 
         if json_output:
-            _original_echo(json.dumps(_build_json_summary(binary, output), indent=2))
+            if _stdout_suppressor is not None:
+                _stdout_suppressor.close()
+                _stdout_suppressor = None
+            click.echo(json.dumps(_build_json_summary(binary, output), indent=2))
         else:
             click.echo(f"\nDone. Output at: {output}")
     finally:
-        click.echo = _original_echo  # type: ignore[assignment]
+        if _stdout_suppressor is not None:
+            _stdout_suppressor.close()
 
 
 if __name__ == "__main__":

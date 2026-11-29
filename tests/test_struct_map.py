@@ -21,6 +21,7 @@ from ghidra_decomp.alloc_map import (
 from ghidra_decomp.pcode import VarnodeNamer
 from ghidra_decomp.struct_map import (
     STRUCT_MAP_SCHEMA_VERSION,
+    _strip_pointer,
     build_struct_map,
     filter_referenced_types,
 )
@@ -313,3 +314,62 @@ def test_filter_drops_all_structs_when_references_are_non_struct_names():
     ]
     filtered = filter_referenced_types(raw, function_records=function_records)
     assert filtered["structs"] == {}
+
+
+# ── _strip_pointer edge cases ─────────────────────────────────────────
+
+
+def test_strip_pointer_single_star_space():
+    assert _strip_pointer("MyStruct *") == "MyStruct"
+
+
+def test_strip_pointer_single_star_no_space():
+    assert _strip_pointer("MyStruct*") == "MyStruct"
+
+
+def test_strip_pointer_multi_level():
+    """int ** should strip to the base type, not just one level."""
+    assert _strip_pointer("int **") == "int"
+
+
+def test_strip_pointer_triple():
+    assert _strip_pointer("void ***") == "void"
+
+
+def test_strip_pointer_mixed_spacing():
+    """Handles 'int * *' and 'int* *' and similar."""
+    assert _strip_pointer("int * *") == "int"
+    assert _strip_pointer("int* *") == "int"
+    assert _strip_pointer("int ** ") == "int"
+
+
+def test_strip_pointer_no_pointer():
+    assert _strip_pointer("int") == "int"
+    assert _strip_pointer("mwifiex_private") == "mwifiex_private"
+
+
+def test_strip_pointer_function_pointer_unchanged():
+    """Function pointers like void (*)(int) should pass through unchanged."""
+    assert _strip_pointer("void (*)(int)") == "void (*)(int)"
+
+
+def test_strip_pointer_array_pointer_unchanged():
+    """Array pointers like int (*)[10] should pass through unchanged."""
+    assert _strip_pointer("int (*)[10]") == "int (*)[10]"
+
+
+def test_strip_pointer_none():
+    assert _strip_pointer(None) == ""
+
+
+def test_strip_pointer_empty():
+    assert _strip_pointer("") == ""
+
+
+def test_strip_pointer_const_qualified():
+    """const char * strips to const char -- qualifier is preserved."""
+    assert _strip_pointer("const char *") == "const char"
+
+
+def test_strip_pointer_trailing_whitespace():
+    assert _strip_pointer("int * ") == "int"

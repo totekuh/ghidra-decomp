@@ -15,6 +15,7 @@ from ..pcode import (
     op_inputs,
     space_name,
 )
+from ..struct_map import _strip_pointer
 
 # Re-use the pcode module's identity key so two Java objects referencing the
 # same SSA varnode compare equal.
@@ -379,10 +380,9 @@ def _extract_struct_type(output_vn) -> str | None:
         if dt is None:
             return None
         type_name = dt.getName()
-        if type_name.endswith(" *"):
-            return type_name[:-2]
-        if type_name.endswith("*"):
-            return type_name[:-1].rstrip()
+        stripped = _strip_pointer(type_name)
+        if stripped != type_name:
+            return stripped
     except Exception:
         logger.debug("failed to extract struct type from output varnode", exc_info=True)
     return None

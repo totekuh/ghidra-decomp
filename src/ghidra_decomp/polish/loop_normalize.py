@@ -5,28 +5,7 @@ from __future__ import annotations
 import tree_sitter as ts
 
 from ._parser import apply_edits, node_text, parse
-
-_NEGATE_OP = {"==": "!=", "!=": "==", "<": ">=", ">": "<=", "<=": ">", ">=": "<"}
-
-
-def _negate_condition(text: str, node) -> str:
-    """Negate a condition intelligently, avoiding double negation."""
-    if node.type == "unary_expression":
-        op = node.child(0)
-        if op is not None and node_text(op) == "!":
-            arg = node.child(1)
-            if arg is not None:
-                return node_text(arg)
-
-    if node.type == "binary_expression":
-        for child in node.children:
-            if child.type in _NEGATE_OP:
-                lhs = node.child_by_field_name("left")
-                rhs = node.child_by_field_name("right")
-                if lhs is not None and rhs is not None:
-                    return f"{node_text(lhs)} {_NEGATE_OP[child.type]} {node_text(rhs)}"
-
-    return f"!({text})"
+from .prelude import get_indent, line_byte_range, negate_condition
 
 
 def _is_simple_assignment(node: ts.Node) -> tuple[str, ts.Node] | None:
@@ -85,25 +64,6 @@ def _preceding_sibling(node):
             return prev
         prev = child
     return None
-
-
-def _line_range(node, source: str) -> tuple[int, int]:
-    start = node.start_byte
-    end = node.end_byte
-    while start > 0 and source[start - 1] in (" ", "\t"):
-        start -= 1
-    while end < len(source) and source[end] in (" ", "\t"):
-        end += 1
-    if end < len(source) and source[end] == "\n":
-        end += 1
-    return start, end
-
-
-def _get_indent(node, source: str) -> str:
-    line_start = node.start_byte
-    while line_start > 0 and source[line_start - 1] in (" ", "\t"):
-        line_start -= 1
-    return source[line_start : node.start_byte]
 
 
 def _body_without_last_stmt(body, last_stmt, source: str) -> str:
@@ -179,12 +139,12 @@ def _while_to_for(c_code: str) -> str:
             update_text = node_text(update_expr)
             new_body = _body_without_last_stmt(loop_body, last_stmt, c_code)
 
-            indent = _get_indent(child, c_code)
+            indent = get_indent(child, c_code)
             for_stmt = (
                 f"{indent}for ({init_text}; {cond_text}; {update_text}) {new_body}"
             )
 
-            init_start, _init_end = _line_range(prev, c_code)
+            init_start, _init_end = line_byte_range(prev, c_code)
             edits.append((init_start, child.end_byte, for_stmt))
 
     if not edits:
@@ -243,8 +203,8 @@ def _fill_empty_for_init(c_code: str) -> str:
                 for_text[: open_paren + 1] + init_text + for_text[semi_after_paren:]
             )
 
-            indent = _get_indent(child, c_code)
-            init_start, _init_end = _line_range(prev, c_code)
+            indent = get_indent(child, c_code)
+            init_start, _init_end = line_byte_range(prev, c_code)
             edits.append((init_start, child.end_byte, indent + new_for))
 
     if not edits:
@@ -315,14 +275,14 @@ def _while_true_break(c_code: str) -> str:
                 if_cond.named_children[0] if if_cond.named_child_count > 0 else if_cond
             )
             break_cond_text = node_text(if_cond_inner)
-            negated = _negate_condition(break_cond_text, if_cond_inner)
+            negated = negate_condition(break_cond_text, if_cond_inner)
 
             remaining_stmts = named[1:]
-            indent = _get_indent(child, c_code)
+            indent = get_indent(child, c_code)
 
             remaining_text = ""
             for stmt in remaining_stmts:
-                stmt_indent = _get_indent(stmt, c_code)
+                stmt_indent = get_indent(stmt, c_code)
                 remaining_text += stmt_indent + node_text(stmt) + "\n"
 
             new_while = f"{indent}while ({negated}) {{\n{remaining_text}{indent}}}"

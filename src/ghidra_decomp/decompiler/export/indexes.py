@@ -39,18 +39,18 @@ from ghidra_decomp.decompiler.extract.functions import (
 )
 from ghidra_decomp.decompiler.extract.types import _extract_types
 from ghidra_decomp.decompiler.graph.callgraph import (
-    _condense_graph,
-    _find_all_paths,
-    _find_endpoints,
-    _is_reachable,
-    _resolve_function,
+    condense_graph,
+    find_all_paths,
+    find_endpoints,
+    is_reachable,
+    resolve_function,
 )
 from ghidra_decomp.decompiler.graph.mermaid import (
-    _render_mermaid_condensed,
-    _render_mermaid_function,
-    _render_mermaid_neighborhood,
-    _render_mermaid_paths,
-    _render_mermaid_whole,
+    render_mermaid_condensed,
+    render_mermaid_function,
+    render_mermaid_neighborhood,
+    render_mermaid_paths,
+    render_mermaid_whole,
 )
 from ghidra_decomp.decompiler.naming import _artifact_stem
 from ghidra_decomp.decompiler.worker import _addresses_with_status, _summarize_statuses
@@ -230,36 +230,36 @@ def write_indexes_and_manifest(
     if mermaid:
         cg_dir = output / "callgraphs"
         cg_dir.mkdir(exist_ok=True)
-        atomic_write_json(cg_dir / "endpoints.json", _find_endpoints(callgraph))
+        atomic_write_json(cg_dir / "endpoints.json", find_endpoints(callgraph))
         if condense_threshold is not None:
-            condensed = _condense_graph(callgraph, condense_threshold)
+            condensed = condense_graph(callgraph, condense_threshold)
             if condensed is not None:
                 atomic_write_text(
                     cg_dir / "callgraph.md",
-                    _render_mermaid_condensed(callgraph, condensed),
+                    render_mermaid_condensed(callgraph, condensed),
                 )
             else:
                 atomic_write_text(
-                    cg_dir / "callgraph.md", _render_mermaid_whole(callgraph)
+                    cg_dir / "callgraph.md", render_mermaid_whole(callgraph)
                 )
         else:
-            atomic_write_text(cg_dir / "callgraph.md", _render_mermaid_whole(callgraph))
+            atomic_write_text(cg_dir / "callgraph.md", render_mermaid_whole(callgraph))
         for addr, cg_entry in callgraph.items():
             stem = _artifact_stem(addr, cg_entry["name"])
             if callgraph_depth > 1:
-                content = _render_mermaid_neighborhood(callgraph, addr, callgraph_depth)
+                content = render_mermaid_neighborhood(callgraph, addr, callgraph_depth)
             else:
-                content = _render_mermaid_function(callgraph, addr)
+                content = render_mermaid_function(callgraph, addr)
             atomic_write_text(cg_dir / f"{stem}.md", content)
         secondary["mermaid"] = "callgraphs/"
     if reachable is not None:
         try:
-            src_addr = _resolve_function(callgraph, reachable[0])
-            dst_addr = _resolve_function(callgraph, reachable[1])
+            src_addr = resolve_function(callgraph, reachable[0])
+            dst_addr = resolve_function(callgraph, reachable[1])
         except ValueError as e:
             raise click.ClickException(str(e)) from e
-        reached = _is_reachable(callgraph, src_addr, dst_addr)
-        all_paths = _find_all_paths(callgraph, src_addr, dst_addr) if reached else []
+        reached = is_reachable(callgraph, src_addr, dst_addr)
+        all_paths = find_all_paths(callgraph, src_addr, dst_addr) if reached else []
         reach_result = {
             "source": {
                 "address": src_addr,
@@ -280,7 +280,7 @@ def write_indexes_and_manifest(
         if mermaid and all_paths:
             atomic_write_text(
                 cg_dir / "paths.md",
-                _render_mermaid_paths(callgraph, all_paths),
+                render_mermaid_paths(callgraph, all_paths),
             )
         src_name = callgraph[src_addr]["name"]
         dst_name = callgraph[dst_addr]["name"]

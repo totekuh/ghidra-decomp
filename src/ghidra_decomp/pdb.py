@@ -272,7 +272,7 @@ def _decompress_cab(cab_bytes: bytes) -> bytes | None:
     if not shutil.which("cabextract"):
         return None
     try:
-        result = subprocess.run(  # noqa: S603
+        result = subprocess.run(
             ["cabextract", "-p", "-"],  # noqa: S607
             input=cab_bytes,
             capture_output=True,

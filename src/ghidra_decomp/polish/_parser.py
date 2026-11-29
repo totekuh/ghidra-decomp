@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import threading
+
 import tree_sitter as ts
 import tree_sitter_c as tsc
 
 _language: ts.Language | None = None
-_parser: ts.Parser | None = None
+_local = threading.local()
 
 
 def _get_language() -> ts.Language:
@@ -17,10 +19,11 @@ def _get_language() -> ts.Language:
 
 
 def get_parser() -> ts.Parser:
-    global _parser
-    if _parser is None:
-        _parser = ts.Parser(_get_language())
-    return _parser
+    parser: ts.Parser | None = getattr(_local, "parser", None)
+    if parser is None:
+        parser = ts.Parser(_get_language())
+        _local.parser = parser
+    return parser
 
 
 def parse(source: str) -> ts.Tree:

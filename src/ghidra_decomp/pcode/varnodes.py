@@ -12,7 +12,7 @@ def _space_name(varnode) -> str:
     """Name the address space a varnode lives in (register/unique/stack/ram/const)."""
     try:
         return str(varnode.getAddress().getAddressSpace().getName())
-    except Exception:  # noqa: BLE001 - a malformed varnode must not abort the export
+    except Exception:  # noqa: BLE001
         return "unknown"
 
 
@@ -25,7 +25,11 @@ def _varnode_key(varnode) -> tuple:
     varnode with no defining op (a function input or raw storage).
     """
     defop = varnode.getDef()
-    def_time = defop.getSeqnum().getTime() if defop is not None else -1
+    if defop is not None:
+        seqnum = defop.getSeqnum()
+        def_time = seqnum.getTime() if seqnum is not None else -1
+    else:
+        def_time = -1
     return (
         _space_name(varnode),
         int(varnode.getOffset()),
@@ -71,7 +75,7 @@ def _varnode_ref(varnode, namer: _VarnodeNamer) -> dict[str, Any]:
     if space == "ram":
         try:
             ref["addr"] = str(varnode.getAddress().toString())
-        except Exception:  # noqa: BLE001, S110 - a varnode without a resolvable address omits it
+        except Exception:  # noqa: BLE001, S110
             pass
     return ref
 
@@ -80,7 +84,7 @@ def _op_inputs(op) -> list:
     """Return an op's input varnodes in exact operand order."""
     try:
         return list(op.getInputs())
-    except Exception:  # noqa: BLE001 - fall back to the indexed accessors
+    except Exception:  # noqa: BLE001
         return [op.getInput(i) for i in range(op.getNumInputs())]
 
 

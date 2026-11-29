@@ -3,15 +3,7 @@
 from __future__ import annotations
 
 from ._parser import apply_edits, node_text, parse
-
-
-def _has_call_expression(node) -> bool:
-    if node.type == "call_expression":
-        return True
-    for child in node.children:
-        if _has_call_expression(child):
-            return True
-    return False
+from .prelude import get_indent, has_call_expression
 
 
 def _extract_single_assignment(branch):
@@ -59,17 +51,10 @@ def _extract_single_assignment(branch):
     if lhs.type != "identifier":
         return None
 
-    if _has_call_expression(rhs):
+    if has_call_expression(rhs):
         return None
 
     return node_text(lhs), node_text(rhs)
-
-
-def _get_indent(node, source: str) -> str:
-    line_start = node.start_byte
-    while line_start > 0 and source[line_start - 1] in (" ", "\t"):
-        line_start -= 1
-    return source[line_start : node.start_byte]
 
 
 def _collect_ternary_edits(root, source: str) -> list[tuple[int, int, str]]:
@@ -95,7 +80,7 @@ def _collect_ternary_edits(root, source: str) -> list[tuple[int, int, str]]:
                                 else cond_node
                             )
                             cond_text = node_text(cond_inner)
-                            indent = _get_indent(node, source)
+                            indent = get_indent(node, source)
                             replacement = (
                                 f"{indent}{then_var} = {cond_text}"
                                 f" ? {then_rhs} : {else_rhs};"

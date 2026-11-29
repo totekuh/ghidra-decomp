@@ -7,10 +7,10 @@ import click
 
 from .. import __version__
 from ..decompiler import (
-    _find_all_paths,
-    _find_endpoints,
-    _is_reachable,
-    _resolve_function,
+    find_all_paths,
+    find_endpoints,
+    is_reachable,
+    resolve_function,
 )
 
 
@@ -23,7 +23,7 @@ def _load_callgraph(output_dir: Path) -> dict:
 
 def _resolve_or_fail(callgraph: dict, identifier: str) -> str:
     try:
-        return _resolve_function(callgraph, identifier)
+        return resolve_function(callgraph, identifier)
     except ValueError as error:
         raise click.ClickException(str(error)) from error
 
@@ -45,8 +45,8 @@ def query_reachable(output_dir: Path, source: str, dest: str):
     callgraph = _load_callgraph(output_dir)
     src = _resolve_or_fail(callgraph, source)
     dst = _resolve_or_fail(callgraph, dest)
-    reached = _is_reachable(callgraph, src, dst)
-    paths = _find_all_paths(callgraph, src, dst) if reached else []
+    reached = is_reachable(callgraph, src, dst)
+    paths = find_all_paths(callgraph, src, dst) if reached else []
     if reached:
         click.echo(
             f"Reachable: {callgraph[src]['name']} -> {callgraph[dst]['name']}"
@@ -69,7 +69,7 @@ def query_reachable(output_dir: Path, source: str, dest: str):
 def query_endpoints(output_dir: Path):
     """Find root and leaf functions in the call graph."""
     callgraph = _load_callgraph(output_dir)
-    ep = _find_endpoints(callgraph)
+    ep = find_endpoints(callgraph)
     click.echo(f"Roots ({len(ep['roots'])}):")
     for r in ep["roots"]:
         click.echo(f"  {r['address']}  {r['name']}")
@@ -96,7 +96,7 @@ def query_paths(output_dir: Path, source: str, dest: str, max_depth: int):
     callgraph = _load_callgraph(output_dir)
     src = _resolve_or_fail(callgraph, source)
     dst = _resolve_or_fail(callgraph, dest)
-    paths = _find_all_paths(callgraph, src, dst, max_depth=max_depth)
+    paths = find_all_paths(callgraph, src, dst, max_depth=max_depth)
     click.echo(
         f"{len(paths)} path(s) from {callgraph[src]['name']}"
         f" to {callgraph[dst]['name']}:"

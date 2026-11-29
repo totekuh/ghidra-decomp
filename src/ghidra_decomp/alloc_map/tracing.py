@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
+
+_FOLLOW_OUTPUT_MAX_ITERATIONS = 10_000
 
 from ..pcode import (
     CALL_OPS,
@@ -15,7 +20,7 @@ from ..pcode import (
 # same SSA varnode compare equal.
 try:
     from ..pcode import _varnode_key
-except ImportError:  # pragma: no cover – fallback for older installs
+except ImportError:  # pragma: no cover - fallback for older installs
 
     def _varnode_key(vn):  # type: ignore[misc]
         defop = vn.getDef()
@@ -40,8 +45,8 @@ def _resolve_callee(op, program, fm) -> tuple[str | None, str | None]:
                     func = fm.getFunctionContaining(addr)
                 if func is not None:
                     callee_name = func.getName()
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except Exception:
+            logger.debug("failed to resolve callee address", exc_info=True)
     return callee_name, callee_addr
 
 
@@ -104,8 +109,8 @@ def _classify_store(
     store_seq = -1
     try:
         store_seq = store_op.getSeqnum().getTime()
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception:
+        logger.debug("failed to get store op seqnum", exc_info=True)
 
     stored_vn = inputs[2]
     store_vn_id = namer.id_for(stored_vn) if not stored_vn.isConstant() else None
@@ -134,8 +139,8 @@ def _classify_store(
                         if type_name.endswith("*"):
                             type_name = type_name[:-1].rstrip()
                         base_type = type_name
-            except Exception:  # noqa: BLE001, S110
-                pass
+            except Exception:
+                logger.debug("failed to resolve PTRADD base type", exc_info=True)
 
             return {
                 "kind": "field",
@@ -168,8 +173,8 @@ def _classify_store(
                         if type_name.endswith("*"):
                             type_name = type_name[:-1].rstrip()
                         base_type = type_name
-            except Exception:  # noqa: BLE001, S110
-                pass
+            except Exception:
+                logger.debug("failed to resolve PTRSUB base type", exc_info=True)
 
             return {
                 "kind": "field",
@@ -185,8 +190,8 @@ def _classify_store(
         global_addr = None
         try:
             global_addr = int(addr_vn.getOffset())
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except Exception:
+            logger.debug("failed to read global store address", exc_info=True)
         return {
             "kind": "global",
             "base_type": None,
@@ -255,7 +260,16 @@ def _follow_output(
     handled_seqs: set[int] = set()
 
     changed = True
+    iterations = 0
     while changed:
+        iterations += 1
+        if iterations > _FOLLOW_OUTPUT_MAX_ITERATIONS:
+            logger.warning(
+                "fixpoint loop exceeded %d iterations for output %s",
+                _FOLLOW_OUTPUT_MAX_ITERATIONS,
+                output_id,
+            )
+            break
         changed = False
         for seq, op in enumerate(ops_raw):
             if seq <= start_seq or seq in handled_seqs:
@@ -269,8 +283,12 @@ def _follow_output(
                     try:
                         if namer.id_for(inp) in traced_ids:
                             input_matches.append((i, inp))
-                    except Exception:  # noqa: BLE001, S110
-                        pass
+                    except Exception:
+                        logger.debug(
+                            "failed to match input varnode at seq %d",
+                            seq,
+                            exc_info=True,
+                        )
 
             if not input_matches:
                 continue
@@ -287,13 +305,17 @@ def _follow_output(
                         global_addr = None
                         try:
                             global_addr = int(out.getOffset())
-                        except Exception:  # noqa: BLE001, S110
-                            pass
+                        except Exception:
+                            logger.debug(
+                                "failed to read COPY global offset", exc_info=True
+                            )
                         store_seq = -1
                         try:
                             store_seq = op.getSeqnum().getTime()
-                        except Exception:  # noqa: BLE001, S110
-                            pass
+                        except Exception:
+                            logger.debug(
+                                "failed to get COPY store seqnum", exc_info=True
+                            )
                         stores.append(
                             {
                                 "kind": "global",
@@ -317,8 +339,8 @@ def _follow_output(
                     call_seq = -1
                     try:
                         call_seq = op.getSeqnum().getTime()
-                    except Exception:  # noqa: BLE001, S110
-                        pass
+                    except Exception:
+                        logger.debug("failed to get CALL seqnum", exc_info=True)
                     passed_to.append(
                         {
                             "callee": callee_name,
@@ -361,6 +383,6 @@ def _extract_struct_type(output_vn) -> str | None:
             return type_name[:-2]
         if type_name.endswith("*"):
             return type_name[:-1].rstrip()
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception:
+        logger.debug("failed to extract struct type from output varnode", exc_info=True)
     return None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ._parser import apply_edits, node_text, parse
+from .prelude import get_indent
 
 
 def _has_or_operator(node) -> bool:
@@ -63,13 +64,6 @@ def _collect_conditions_and_body(if_node):
     return conditions, innermost_consequence
 
 
-def _get_indent(node, source: str) -> str:
-    line_start = node.start_byte
-    while line_start > 0 and source[line_start - 1] in (" ", "\t"):
-        line_start -= 1
-    return source[line_start : node.start_byte]
-
-
 def flatten_nested_ifs(c_code: str) -> str:
     tree = parse(c_code)
     root = tree.root_node
@@ -83,7 +77,7 @@ def flatten_nested_ifs(c_code: str) -> str:
             result = _collect_conditions_and_body(node)
             if result is not None:
                 conditions, body = result
-                indent = _get_indent(node, c_code)
+                indent = get_indent(node, c_code)
                 combined_cond = " && ".join(conditions)
                 body_text = node_text(body)
                 replacement = f"{indent}if ({combined_cond}) {body_text}"

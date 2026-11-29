@@ -34,7 +34,7 @@ def _start_pyghidra(ghidra_path: Path | None, vm_args: list[str] | None = None):
                 for arg in vm_args:
                     launcher.add_vmargs(arg)
             launcher.start()
-        except Exception as e:  # noqa: BLE001 - Java exceptions have no stable base class
+        except Exception as e:
             hint = ""
             if not ghidra_path:
                 hint = (
@@ -96,7 +96,7 @@ def _parse_address(program, value: str, *, label: str, param_hint: str):
         )
     try:
         address = addr_space.getAddress(f"{addr_value:x}")
-    except Exception as e:  # noqa: BLE001 - Java exceptions have no stable base class
+    except Exception as e:
         raise click.BadParameter(
             f"Invalid {label} address {value!r}: {e}", param_hint=param_hint
         ) from e

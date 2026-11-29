@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import re
 from pathlib import Path
@@ -404,9 +406,10 @@ def main(
     Produces one .c file per function, plus JSON indexes for strings,
     call graph, imports, and exports.
     """
-    _original_echo = click.echo
+    _stdout_suppressor: contextlib.ExitStack | None = None
     if json_output:
-        click.echo = lambda *a, **kw: None  # noqa: E731
+        _stdout_suppressor = contextlib.ExitStack()
+        _stdout_suppressor.enter_context(contextlib.redirect_stdout(io.StringIO()))
     try:
         if list_langs:
             list_languages(ghidra_path=ghidra_path)
@@ -432,10 +435,35 @@ def main(
             except KernelGdtError as exc:
                 raise click.ClickException(str(exc)) from exc
             if json_output:
-                _original_echo(json.dumps(stats, indent=2))
+                if _stdout_suppressor is not None:
+                    _stdout_suppressor.close()
+                    _stdout_suppressor = None
+                click.echo(json.dumps(stats, indent=2))
             else:
                 click.echo(f"\nDone. {stats['types_count']} types exported to {output}")
             return
+
+        if kernel_src is None:
+            if arch is not None:
+                click.echo(
+                    "Warning: --arch has no effect without --build-kernel-gdt", err=True
+                )
+            if kernel_config is not None:
+                click.echo(
+                    "Warning: --kernel-config has no effect without --build-kernel-gdt",
+                    err=True,
+                )
+            if no_tree_headers:
+                click.echo(
+                    "Warning: --no-tree-headers has no effect without --build-kernel-gdt",
+                    err=True,
+                )
+
+        if alloc_map_config is not None and not alloc_map and not struct_map:
+            click.echo(
+                "Warning: --alloc-map-config has no effect without --alloc-map or --struct-map",
+                err=True,
+            )
 
         if binary is None:
             raise click.UsageError("Missing argument 'BINARY'.")
@@ -504,11 +532,15 @@ def main(
         )
 
         if json_output:
-            _original_echo(json.dumps(_build_json_summary(binary, output), indent=2))
+            if _stdout_suppressor is not None:
+                _stdout_suppressor.close()
+                _stdout_suppressor = None
+            click.echo(json.dumps(_build_json_summary(binary, output), indent=2))
         else:
             click.echo(f"\nDone. Output at: {output}")
     finally:
-        click.echo = _original_echo
+        if _stdout_suppressor is not None:
+            _stdout_suppressor.close()
 
 
 if __name__ == "__main__":

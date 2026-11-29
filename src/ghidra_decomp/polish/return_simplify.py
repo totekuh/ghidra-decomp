@@ -3,19 +3,14 @@
 from __future__ import annotations
 
 from ._parser import apply_edits, node_text, parse
-
-_ZERO_LITERALS = frozenset(
-    {"0", "0U", "0u", "0L", "0l", "0UL", "0ul", "0LL", "0ll", "0ULL", "0ull"}
-)
-
-_NEGATE_OP = {"==": "!=", "!=": "==", "<": ">=", ">": "<=", "<=": ">", ">=": "<"}
+from .prelude import ZERO_LITERALS, get_indent, negate_condition
 
 
 def _is_zero(node) -> bool:
     if node is None:
         return False
     if node.type == "number_literal":
-        return node_text(node) in _ZERO_LITERALS
+        return node_text(node) in ZERO_LITERALS
     if node.type == "parenthesized_expression" and node.named_child_count == 1:
         return _is_zero(node.named_children[0])
     return False
@@ -30,25 +25,6 @@ def _is_one(node) -> bool:
     if node.type == "number_literal":
         return node_text(node) in _ONE_LITERALS
     return False
-
-
-def _negate_condition(text: str, node) -> str:
-    if node.type == "unary_expression":
-        op = node.child(0)
-        if op is not None and node_text(op) == "!":
-            arg = node.child(1)
-            if arg is not None:
-                return node_text(arg)
-
-    if node.type == "binary_expression":
-        for child in node.children:
-            if child.type in _NEGATE_OP:
-                lhs = node.child_by_field_name("left")
-                rhs = node.child_by_field_name("right")
-                if lhs is not None and rhs is not None:
-                    return f"{node_text(lhs)} {_NEGATE_OP[child.type]} {node_text(rhs)}"
-
-    return f"!({text})"
 
 
 def _get_return_expr(return_stmt):
@@ -68,13 +44,6 @@ def _extract_single_return(consequence):
         if len(named) == 1 and named[0].type == "return_statement":
             return named[0]
     return None
-
-
-def _get_indent(node, source: str) -> str:
-    line_start = node.start_byte
-    while line_start > 0 and source[line_start - 1] in (" ", "\t"):
-        line_start -= 1
-    return source[line_start : node.start_byte]
 
 
 def simplify_returns(c_code: str) -> str:
@@ -128,12 +97,12 @@ def simplify_returns(c_code: str) -> str:
         )
         cond_text = node_text(cond_inner)
 
-        indent = _get_indent(second_last, c_code)
+        indent = get_indent(second_last, c_code)
 
         if if_one and trail_zero:
             replacement = f"{indent}return {cond_text};"
         else:
-            negated = _negate_condition(cond_text, cond_inner)
+            negated = negate_condition(cond_text, cond_inner)
             replacement = f"{indent}return {negated};"
 
         start = second_last.start_byte

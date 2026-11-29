@@ -3,20 +3,12 @@
 from __future__ import annotations
 
 from ._parser import apply_edits, node_text, parse
+from .prelude import has_call_expression, line_byte_range
 
 
 def _is_volatile(decl_node) -> bool:
     for child in decl_node.children:
         if child.type == "type_qualifier" and node_text(child) == "volatile":
-            return True
-    return False
-
-
-def _has_call_expression(node) -> bool:
-    if node.type == "call_expression":
-        return True
-    for child in node.children:
-        if _has_call_expression(child):
             return True
     return False
 
@@ -126,19 +118,6 @@ def _count_reads(root, var_name: str) -> int:
     return count
 
 
-def _line_byte_range(node, source: str) -> tuple[int, int]:
-    """Get byte range for the full line(s) containing a statement."""
-    start = node.start_byte
-    end = node.end_byte
-    while start > 0 and source[start - 1] in (" ", "\t"):
-        start -= 1
-    while end < len(source) and source[end] in (" ", "\t"):
-        end += 1
-    if end < len(source) and source[end] == "\n":
-        end += 1
-    return start, end
-
-
 def eliminate_dead_variables(c_code: str) -> str:
     tree = parse(c_code)
     root = tree.root_node
@@ -170,17 +149,17 @@ def eliminate_dead_variables(c_code: str) -> str:
                         break
                 if expr is not None:
                     rhs = expr.child_by_field_name("right")
-                    if rhs is not None and _has_call_expression(rhs):
+                    if rhs is not None and has_call_expression(rhs):
                         rhs_text = node_text(rhs)
-                        start, end = _line_byte_range(assign_stmt, c_code)
+                        start, end = line_byte_range(assign_stmt, c_code)
                         indent = c_code[start : assign_stmt.start_byte]
                         edits.append((start, end, indent + rhs_text + ";\n"))
                     else:
-                        start, end = _line_byte_range(assign_stmt, c_code)
+                        start, end = line_byte_range(assign_stmt, c_code)
                         edits.append((start, end, ""))
 
             if declarator_idx is None:
-                start, end = _line_byte_range(decl_node, c_code)
+                start, end = line_byte_range(decl_node, c_code)
                 edits.append((start, end, ""))
 
     if not edits:

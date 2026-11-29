@@ -6,7 +6,7 @@ Pure dict algorithms — no Ghidra dependency.
 from __future__ import annotations
 
 
-def _callgraph_successors(callgraph: dict, address: str):
+def callgraph_successors(callgraph: dict, address: str):
     """Yield resolved successor addresses from a callgraph entry."""
     entry = callgraph.get(address)
     if not entry:
@@ -17,7 +17,7 @@ def _callgraph_successors(callgraph: dict, address: str):
             yield tgt
 
 
-def _callgraph_predecessors(callgraph: dict, address: str):
+def callgraph_predecessors(callgraph: dict, address: str):
     """Yield predecessor addresses from a callgraph entry."""
     entry = callgraph.get(address)
     if not entry:
@@ -28,7 +28,7 @@ def _callgraph_predecessors(callgraph: dict, address: str):
             yield addr
 
 
-def _resolve_function(callgraph: dict, identifier: str) -> str:
+def resolve_function(callgraph: dict, identifier: str) -> str:
     """Resolve a name or address to a callgraph address."""
     if identifier in callgraph:
         return identifier
@@ -40,7 +40,7 @@ def _resolve_function(callgraph: dict, identifier: str) -> str:
     raise ValueError(f"Function not found: {identifier!r}")
 
 
-def _is_reachable(callgraph: dict, source: str, dest: str) -> bool:
+def is_reachable(callgraph: dict, source: str, dest: str) -> bool:
     """BFS reachability test. O(V+E)."""
     if source not in callgraph or dest not in callgraph:
         return False
@@ -52,7 +52,7 @@ def _is_reachable(callgraph: dict, source: str, dest: str) -> bool:
     queue = deque([source])
     while queue:
         current = queue.popleft()
-        for neighbor in _callgraph_successors(callgraph, current):
+        for neighbor in callgraph_successors(callgraph, current):
             if neighbor == dest:
                 return True
             if neighbor not in visited:
@@ -61,7 +61,7 @@ def _is_reachable(callgraph: dict, source: str, dest: str) -> bool:
     return False
 
 
-def _find_all_paths(
+def find_all_paths(
     callgraph: dict, source: str, dest: str, max_depth: int = 50
 ) -> list[list[str]]:
     """DFS backtracking to find all simple paths, depth-bounded."""
@@ -75,9 +75,9 @@ def _find_all_paths(
     def dfs(current: str, path: list[str]) -> None:
         if len(path) > max_depth:
             return
-        for neighbor in _callgraph_successors(callgraph, current):
+        for neighbor in callgraph_successors(callgraph, current):
             if neighbor == dest:
-                paths.append(path + [neighbor])
+                paths.append([*path, neighbor])
             elif neighbor not in path_set:
                 path_set.add(neighbor)
                 path.append(neighbor)
@@ -89,13 +89,13 @@ def _find_all_paths(
     return paths
 
 
-def _find_endpoints(callgraph: dict) -> dict:
+def find_endpoints(callgraph: dict) -> dict:
     """Find root functions (no callers) and leaf functions (no callees)."""
     roots: list[dict] = []
     leaves: list[dict] = []
     for address, entry in sorted(callgraph.items()):
-        has_callers = any(True for _ in _callgraph_predecessors(callgraph, address))
-        has_callees = any(True for _ in _callgraph_successors(callgraph, address))
+        has_callers = any(True for _ in callgraph_predecessors(callgraph, address))
+        has_callees = any(True for _ in callgraph_successors(callgraph, address))
         rec = {"address": address, "name": entry["name"]}
         if not has_callers:
             roots.append(rec)
@@ -104,7 +104,7 @@ def _find_endpoints(callgraph: dict) -> dict:
     return {"roots": roots, "leaves": leaves}
 
 
-def _neighborhood_bfs(
+def neighborhood_bfs(
     callgraph: dict, address: str, depth: int = 2
 ) -> tuple[dict[str, int], set[tuple[str, str]]]:
     """BFS both directions to depth N. Returns (visited, edges)."""
@@ -117,12 +117,12 @@ def _neighborhood_bfs(
         current, d = queue.popleft()
         if d >= depth:
             continue
-        for neighbor in _callgraph_successors(callgraph, current):
+        for neighbor in callgraph_successors(callgraph, current):
             edges.add((current, neighbor))
             if neighbor not in visited:
                 visited[neighbor] = d + 1
                 queue.append((neighbor, d + 1))
-        for pred in _callgraph_predecessors(callgraph, current):
+        for pred in callgraph_predecessors(callgraph, current):
             edges.add((pred, current))
             if pred not in visited:
                 visited[pred] = d + 1
@@ -130,17 +130,17 @@ def _neighborhood_bfs(
     return visited, edges
 
 
-def _condense_graph(callgraph: dict, threshold: int) -> dict | None:
+def condense_graph(callgraph: dict, threshold: int) -> dict | None:
     """Condense large callgraphs by collapsing middle layers."""
     from collections import deque
 
     edge_count = sum(
-        sum(1 for _ in _callgraph_successors(callgraph, addr)) for addr in callgraph
+        sum(1 for _ in callgraph_successors(callgraph, addr)) for addr in callgraph
     )
     if edge_count <= threshold:
         return None
 
-    endpoints = _find_endpoints(callgraph)
+    endpoints = find_endpoints(callgraph)
     root_addrs = {r["address"] for r in endpoints["roots"]}
     if not root_addrs and callgraph:
         root_addrs = {next(iter(callgraph))}
@@ -152,7 +152,7 @@ def _condense_graph(callgraph: dict, threshold: int) -> dict | None:
         queue.append(r)
     while queue:
         current = queue.popleft()
-        for neighbor in _callgraph_successors(callgraph, current):
+        for neighbor in callgraph_successors(callgraph, current):
             if neighbor not in depth:
                 depth[neighbor] = depth[current] + 1
                 queue.append(neighbor)
@@ -169,7 +169,7 @@ def _condense_graph(callgraph: dict, threshold: int) -> dict | None:
         queue.append(item)
     while queue:
         current = queue.popleft()
-        for pred in _callgraph_predecessors(callgraph, current):
+        for pred in callgraph_predecessors(callgraph, current):
             if pred not in height:
                 height[pred] = height[current] + 1
                 queue.append(pred)
@@ -189,7 +189,7 @@ def _condense_graph(callgraph: dict, threshold: int) -> dict | None:
     to_placeholder: set[str] = set()
     from_placeholder: set[str] = set()
     for addr in callgraph:
-        for succ in _callgraph_successors(callgraph, addr):
+        for succ in callgraph_successors(callgraph, addr):
             if addr in kept and succ in kept:
                 condensed_edges.append((addr, succ))
             elif addr in kept and succ not in kept:

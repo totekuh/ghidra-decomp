@@ -36,7 +36,7 @@ def build_gcc_command(
     ]
 
     gcc_internal = subprocess.run(
-        ["gcc", "-print-file-name=include"],  # noqa: S603, S607
+        ["gcc", "-print-file-name=include"],  # noqa: S607
         capture_output=True,
         text=True,
         check=True,

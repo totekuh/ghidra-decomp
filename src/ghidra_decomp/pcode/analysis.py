@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+_log = logging.getLogger(__name__)
 
 from .varnodes import (
     CALL_OPS,
@@ -86,7 +89,7 @@ def _blocks(high_function, time_to_seq: dict[int, int]) -> list[dict[str, Any]]:
     def block_index(block, position=None) -> int:
         try:
             return int(block.getIndex())
-        except Exception:  # noqa: BLE001 - fall back to enumeration order
+        except Exception:  # noqa: BLE001
             return position if position is not None else -1
 
     serialized: list[dict[str, Any]] = []
@@ -181,7 +184,7 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
                         func = fm.getFunctionContaining(addr)
                     if func is not None:
                         callee_name = func.getName()
-            except Exception:  # noqa: BLE001, S110 - an unresolved callee stays null
+            except Exception:  # noqa: BLE001, S110
                 pass
         args = [_varnode_ref(vn, namer) for vn in inputs[1:]]
         arg_types: list[str | None] = []
@@ -272,7 +275,7 @@ def _rodata_reads(ops: list, program) -> list[dict[str, Any]]:
                     continue
                 seen.add(addr_str)
                 out.append({"addr": addr_str, "size": size, "value": value})
-            except Exception:  # noqa: BLE001, S112 - an unreadable address is simply skipped
+            except Exception:  # noqa: BLE001, S112
                 continue
     return out
 
@@ -289,8 +292,8 @@ def _read_unsigned(mem, addr, size: int) -> int | None:
     big_endian = True
     try:
         big_endian = bool(mem.isBigEndian())
-    except Exception:  # noqa: BLE001, S110 - endianness defaults to big if unknown
-        pass
+    except Exception:  # noqa: BLE001
+        _log.debug("could not determine endianness, defaulting to big-endian")
     order = raw if big_endian else bytes(reversed(raw))
     value = 0
     for byte in order:

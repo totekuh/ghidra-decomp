@@ -25,7 +25,7 @@ def _export_gzf(program, destination: Path) -> None:
         )
     try:
         domain_file.packFile(JavaFile(str(destination)), ConsoleTaskMonitor())
-    except Exception as e:  # noqa: BLE001 - Java exceptions have no stable base class
+    except Exception as e:
         raise click.ClickException(f"Ghidra could not write {destination}: {e}") from e
 
 

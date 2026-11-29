@@ -249,7 +249,7 @@ def test_an_invalid_filter_pattern_fails_before_ghidra_starts(tmp_path, ghidra_p
     )
 
     assert result.returncode != 0
-    assert "Invalid regular expression" in result.stderr
+    assert "invalid regex" in result.stderr.lower()
     assert not (tmp_path / "corpus").exists()
 
 

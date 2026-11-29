@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 from ._parser import apply_edits, node_text, parse
-
-_ZERO_LITERALS = frozenset(
-    {"0", "0U", "0u", "0L", "0l", "0UL", "0ul", "0LL", "0ll", "0ULL", "0ull"}
-)
+from .prelude import ZERO_LITERALS
 
 _OPPOSITE_OP = {"!=": "==", "==": "!="}
 
 
 def _is_zero(node) -> bool:
     if node.type == "number_literal":
-        return node_text(node) in _ZERO_LITERALS
+        return node_text(node) in ZERO_LITERALS
     if node.type == "parenthesized_expression" and node.named_child_count == 1:
         return _is_zero(node.named_children[0])
     return False

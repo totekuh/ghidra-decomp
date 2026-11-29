@@ -101,7 +101,7 @@ jobs:
 
       - name: Cache Ghidra
         id: cache-ghidra
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /opt/ghidra
           key: ghidra-${{ env.GHIDRA_VERSION }}-${{ env.GHIDRA_DATE }}
@@ -115,7 +115,7 @@ jobs:
 
       - name: Cache kernel source
         id: cache-kernel
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /tmp/kernel-source-cache
           key: kernel-${{ env.KERNEL_VERSION }}-prepared

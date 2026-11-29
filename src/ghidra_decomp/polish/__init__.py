@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from ._parser import has_error, parse
+from ._parser import braces_balanced, has_error, parse
 from .prelude import inject_prelude, strip_prelude
 
 logger = logging.getLogger(__name__)
@@ -50,6 +50,10 @@ def polish(c_code: str, *, skip: bool = False) -> tuple[str, bool]:
     Returns (transformed_code, polished_flag).
     """
     if skip or not c_code.strip():
+        return c_code, False
+
+    if not braces_balanced(c_code):
+        logger.debug("input has unbalanced braces, skipping polish")
         return c_code, False
 
     transforms = _register_transforms()

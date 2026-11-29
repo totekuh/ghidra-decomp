@@ -5,6 +5,10 @@ Pure dict algorithms — no Ghidra dependency.
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 def callgraph_successors(callgraph: dict, address: str):
     """Yield resolved successor addresses from a callgraph entry."""
@@ -62,20 +66,49 @@ def is_reachable(callgraph: dict, source: str, dest: str) -> bool:
 
 
 def find_all_paths(
-    callgraph: dict, source: str, dest: str, max_depth: int = 50
+    callgraph: dict,
+    source: str,
+    dest: str,
+    max_depth: int = 100,
+    max_results: int = 10_000,
 ) -> list[list[str]]:
-    """DFS backtracking to find all simple paths, depth-bounded."""
+    """DFS backtracking to find all simple paths, depth- and result-bounded.
+
+    Parameters
+    ----------
+    max_depth:
+        Maximum recursion depth (path length).  Branches deeper than this
+        are pruned.  A warning is logged the first time the limit is hit.
+    max_results:
+        Stop enumeration after this many paths are collected.  A warning
+        is logged when the limit is reached.
+    """
     if source not in callgraph or dest not in callgraph:
         return []
     if source == dest:
         return [[source]]
     paths: list[list[str]] = []
     path_set = {source}
+    depth_warned = False
 
     def dfs(current: str, path: list[str]) -> None:
+        nonlocal depth_warned
+        if len(paths) >= max_results:
+            return
         if len(path) > max_depth:
+            if not depth_warned:
+                logger.warning(
+                    "find_all_paths: max_depth=%d reached between %s and %s; "
+                    "deeper branches pruned",
+                    max_depth,
+                    source,
+                    dest,
+                )
+                depth_warned = True
             return
         for neighbor in callgraph_successors(callgraph, current):
+            if len(paths) >= max_results:
+                return
             if neighbor == dest:
                 paths.append([*path, neighbor])
             elif neighbor not in path_set:
@@ -86,6 +119,14 @@ def find_all_paths(
                 path_set.discard(neighbor)
 
     dfs(source, [source])
+    if len(paths) >= max_results:
+        logger.warning(
+            "find_all_paths: max_results=%d reached between %s and %s; "
+            "enumeration stopped early",
+            max_results,
+            source,
+            dest,
+        )
     return paths
 
 

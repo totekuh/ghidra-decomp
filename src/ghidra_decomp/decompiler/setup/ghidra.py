@@ -29,7 +29,7 @@ def _start_pyghidra(ghidra_path: Path | None, vm_args: list[str] | None = None):
 
     if not pyghidra.started():
         try:
-            launcher = pyghidra.HeadlessPyGhidraLauncher(install_dir=ghidra_path)  # type: ignore[arg-type]  # pyghidra accepts None for auto-detect
+            launcher = pyghidra.HeadlessPyGhidraLauncher(install_dir=ghidra_path)  # type: ignore[arg-type]
             if vm_args:
                 for arg in vm_args:
                     launcher.add_vmargs(arg)

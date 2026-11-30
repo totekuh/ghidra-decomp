@@ -173,7 +173,7 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
         inputs = _op_inputs(op)
         callee_name: str | None = None
         callee_addr: str | None = None
-        if inputs and mnemonic == "CALL":
+        if inputs and mnemonic in _CALL_OPS:
             target = inputs[0]
             try:
                 addr = target.getAddress()
@@ -217,6 +217,56 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
                 "return_type": return_type,
             }
         )
+    return out
+
+
+def _resolve_indirect_calls(ops: list, program) -> list[dict[str, Any]]:
+    """Resolve CALLIND targets where input[0] is a ram-space address of a known function."""
+    function_manager = getattr(program, "getFunctionManager", None)
+    fm = function_manager() if function_manager is not None else None
+    if fm is None:
+        return []
+    out: list[dict[str, Any]] = []
+    for op in ops:
+        mnemonic = str(op.getMnemonic())
+        if mnemonic != "CALLIND":
+            continue
+        inputs = list(_op_inputs(op))
+        if not inputs:
+            continue
+        target_vn = inputs[0]
+        if target_vn is None or target_vn.isConstant():
+            continue
+        if _space_name(target_vn) != "ram":
+            continue
+        try:
+            addr = target_vn.getAddress()
+            addr_str = str(addr.toString())
+            func = fm.getFunctionAt(addr)
+            if func is None:
+                func = fm.getFunctionContaining(addr)
+            if func is None:
+                continue
+            seqnum = op.getSeqnum()
+            call_site = str(seqnum.getTarget().toString()) if seqnum else None
+            if call_site is None:
+                continue
+            target_entry = func.getEntryPoint().toString()
+            target_name = func.getName()
+            out.append(
+                {
+                    "call_site": call_site,
+                    "target_address": addr_str,
+                    "target_function_address": target_entry,
+                    "target_name": target_name,
+                    "reference_type": "COMPUTED_CALL",
+                    "address": target_entry,
+                    "name": target_name,
+                    "indirect": True,
+                }
+            )
+        except Exception:  # noqa: BLE001, S112
+            continue
     return out
 
 

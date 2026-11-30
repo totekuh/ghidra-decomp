@@ -16,7 +16,10 @@ from ghidra_decomp.decompiler.constants import (
     STATUS_FALLBACK,
     STATUS_SUCCESS,
 )
-from ghidra_decomp.pcode import serialize_high_function_with_context
+from ghidra_decomp.pcode import (
+    _resolve_indirect_calls,
+    serialize_high_function_with_context,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -131,15 +134,34 @@ def _decompile_one(
     alloc_map: bool = False,
     allocators: dict | None = None,
 ) -> tuple[
-    str, str | None, str, list[dict], dict | None, list[dict] | None, dict | None
+    str,
+    str | None,
+    str,
+    list[dict],
+    dict | None,
+    list[dict] | None,
+    dict | None,
+    list[dict],
 ]:
-    """Decompile one function: outcome, error, C output, locals, pcode, alloc entries, wrapper info."""
+    """Decompile one function: outcome, error, C output, locals, pcode, alloc entries, wrapper info, indirect calls."""
     try:
         result = decomp.decompileFunction(func, timeout, monitor)
     except Exception as e:  # noqa: BLE001
-        return STATUS_FAILED, f"exception: {e}", "", [], None, None, None
+        return STATUS_FAILED, f"exception: {e}", "", [], None, None, None, []
 
     locals_ = _high_function_locals(result)
+    indirect_calls: list[dict] = []
+    if result is not None and program is not None:
+        try:
+            hf = result.getHighFunction()
+            if hf is not None:
+                indirect_calls = _resolve_indirect_calls(
+                    list(hf.getPcodeOps()), program
+                )
+        except Exception:
+            logger.debug(
+                "CALLIND resolution failed for %s", func.getName(), exc_info=True
+            )
     pcode_payload: dict | None = None
     alloc_entries: list[dict] | None = None
     wrapper_info: dict | None = None
@@ -160,6 +182,7 @@ def _decompile_one(
                 pcode_payload,
                 alloc_entries,
                 wrapper_info,
+                indirect_calls,
             )
         return (
             STATUS_FALLBACK,
@@ -169,13 +192,23 @@ def _decompile_one(
             pcode_payload,
             alloc_entries,
             wrapper_info,
+            indirect_calls,
         )
 
     error = (
         result.getErrorMessage() if result is not None else None
     ) or "decompilation did not complete"
     status = STATUS_FAILED if _is_timeout_error(error) else STATUS_FALLBACK
-    return status, str(error), "", locals_, pcode_payload, alloc_entries, wrapper_info
+    return (
+        status,
+        str(error),
+        "",
+        locals_,
+        pcode_payload,
+        alloc_entries,
+        wrapper_info,
+        indirect_calls,
+    )
 
 
 def _serialize_pcode(
@@ -273,7 +306,14 @@ def _decompile_functions(
 ) -> dict[
     str,
     tuple[
-        str, str | None, str, list[dict], dict | None, list[dict] | None, dict | None
+        str,
+        str | None,
+        str,
+        list[dict],
+        dict | None,
+        list[dict] | None,
+        dict | None,
+        list[dict],
     ],
 ]:
     """Decompile every function, keyed by entry address."""
@@ -326,6 +366,7 @@ def _decompile_functions(
             dict | None,
             list[dict] | None,
             dict | None,
+            list[dict],
         ],
     ] = {}
     try:

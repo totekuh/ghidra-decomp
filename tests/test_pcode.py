@@ -407,7 +407,29 @@ def test_calls_resolve_callee_and_positional_args():
     assert entry["args"][2] == {"const": 0x40, "size": 4}
 
 
-def test_callind_has_null_callee():
+def test_callind_resolves_callee_when_target_is_known():
+    target_func = SimpleNamespace(
+        getName=lambda: "blit_gray",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00128200"),
+    )
+    call = FakeOp(
+        "CALLIND",
+        None,
+        [FakeVarnode(0x128200, space="ram", addr="00128200"), FakeVarnode(0x300)],
+    )
+    prog = fake_program(functions={"00128200": target_func})
+    payload = serialize_high_function(
+        fake_high_function([call]), fake_func(), prog, schema_version=SCHEMA
+    )
+
+    entry = payload["calls"][0]
+    assert entry["op"] == "CALLIND"
+    assert entry["callee"] == "blit_gray"
+    assert entry["callee_addr"] == "00128200"
+    assert len(entry["args"]) == 1
+
+
+def test_callind_has_null_callee_for_unresolvable_target():
     call = FakeOp(
         "CALLIND", None, [FakeVarnode(0x100, space="register"), FakeVarnode(0x300)]
     )
@@ -418,8 +440,89 @@ def test_callind_has_null_callee():
     entry = payload["calls"][0]
     assert entry["op"] == "CALLIND"
     assert entry["callee"] is None
-    assert entry["callee_addr"] is None
+    assert entry["callee_addr"] == "register:100"
     assert len(entry["args"]) == 1
+
+
+def test_resolve_indirect_calls_ram_space_target():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    target_func = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00102000"),
+    )
+    call = FakeOp(
+        "CALLIND",
+        None,
+        [FakeVarnode(0x102000, space="ram", addr="00102000"), FakeVarnode(0x300)],
+        addr="00087600",
+    )
+    prog = fake_program(functions={"00102000": target_func})
+
+    edges = _resolve_indirect_calls([call], prog)
+
+    assert len(edges) == 1
+    assert edges[0]["target_name"] == "op_add"
+    assert edges[0]["target_function_address"] == "00102000"
+    assert edges[0]["reference_type"] == "COMPUTED_CALL"
+    assert edges[0]["indirect"] is True
+    assert edges[0]["call_site"] == "00087600"
+
+
+def test_resolve_indirect_calls_skips_register_space():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    call = FakeOp(
+        "CALLIND", None, [FakeVarnode(0x100, space="register"), FakeVarnode(0x300)]
+    )
+    edges = _resolve_indirect_calls([call], fake_program())
+
+    assert edges == []
+
+
+def test_resolve_indirect_calls_skips_unknown_address():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    call = FakeOp(
+        "CALLIND",
+        None,
+        [FakeVarnode(0x999000, space="ram", addr="00999000"), FakeVarnode(0x300)],
+    )
+    edges = _resolve_indirect_calls([call], fake_program())
+
+    assert edges == []
+
+
+def test_resolve_indirect_calls_multiple_targets():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00102000"),
+    )
+    func_b = SimpleNamespace(
+        getName=lambda: "op_sub",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00103000"),
+    )
+    call_a = FakeOp(
+        "CALLIND",
+        None,
+        [FakeVarnode(0x102000, space="ram", addr="00102000")],
+        addr="00087600",
+    )
+    call_b = FakeOp(
+        "CALLIND",
+        None,
+        [FakeVarnode(0x103000, space="ram", addr="00103000")],
+        addr="00087610",
+    )
+    prog = fake_program(functions={"00102000": func_a, "00103000": func_b})
+
+    edges = _resolve_indirect_calls([call_a, call_b], prog)
+
+    assert len(edges) == 2
+    names = {e["target_name"] for e in edges}
+    assert names == {"op_add", "op_sub"}
 
 
 def test_blocks_expose_cfg_and_detect_back_edges():

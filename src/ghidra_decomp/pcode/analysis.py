@@ -220,13 +220,115 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
     return out
 
 
+_MAX_TABLE_ENTRIES = 256
+_TRANSPARENT_OPS = frozenset({"CAST", "COPY", "INT_ZEXT", "INT_SEXT"})
+
+
+def _trace_to_load(varnode):
+    """Walk the def-use chain backward through CAST/COPY to find a LOAD op."""
+    seen: set[int] = set()
+    current = varnode
+    for _ in range(_MAX_TABLE_ENTRIES):
+        if current is None:
+            return None
+        defop = current.getDef()
+        if defop is None:
+            return None
+        op_id = id(defop)
+        if op_id in seen:
+            return None
+        seen.add(op_id)
+        mnemonic = str(defop.getMnemonic())
+        if mnemonic == "LOAD":
+            return defop
+        if mnemonic in _TRANSPARENT_OPS:
+            inputs = list(_op_inputs(defop))
+            current = inputs[0] if inputs else None
+            continue
+        return None
+    return None
+
+
+def _extract_table_base(load_op) -> tuple[int, int] | None:
+    """Extract (base_address, stride) from a LOAD's address operand.
+
+    Recognizes PTRADD(PTRSUB(0, base), index, stride) and
+    INT_ADD(base_const, scaled_index) patterns.
+    """
+    inputs = list(_op_inputs(load_op))
+    if len(inputs) < 2:
+        return None
+    addr_vn = inputs[1]
+    if addr_vn is None:
+        return None
+    if addr_vn.isConstant():
+        return int(addr_vn.getOffset()), int(addr_vn.getSize())
+    defop = addr_vn.getDef()
+    if defop is None:
+        return None
+    mnemonic = str(defop.getMnemonic())
+    sub_inputs = list(_op_inputs(defop))
+
+    if mnemonic == "PTRADD" and len(sub_inputs) >= 3:
+        base_vn = sub_inputs[0]
+        stride_vn = sub_inputs[2]
+        stride = int(stride_vn.getOffset()) if stride_vn.isConstant() else 8
+        if base_vn is not None and base_vn.isConstant():
+            return int(base_vn.getOffset()), stride
+        base_def = base_vn.getDef() if base_vn is not None else None
+        if base_def is not None and str(base_def.getMnemonic()) == "PTRSUB":
+            ptrsub_inputs = list(_op_inputs(base_def))
+            if len(ptrsub_inputs) >= 2 and ptrsub_inputs[1].isConstant():
+                return int(ptrsub_inputs[1].getOffset()), stride
+
+    if mnemonic in ("INT_ADD", "INT_MULT") and len(sub_inputs) >= 2:
+        for vn in sub_inputs:
+            if vn is not None and vn.isConstant():
+                return int(vn.getOffset()), 8
+
+    if mnemonic == "PTRSUB" and len(sub_inputs) >= 2 and sub_inputs[1].isConstant():
+        return int(sub_inputs[1].getOffset()), 8
+
+    return None
+
+
+def _scan_table_entries(mem, fm, base_int: int, stride: int, addr_factory):
+    """Read pointer-sized entries from a table and resolve to functions."""
+    if stride <= 0 or stride > 8:
+        stride = 8
+    results: list[tuple[str, str]] = []
+    for i in range(_MAX_TABLE_ENTRIES):
+        offset = base_int + i * stride
+        try:
+            addr = addr_factory.getAddress(f"{offset:x}")
+        except Exception:  # noqa: BLE001
+            break
+        value = _read_unsigned(mem, addr, stride)
+        if value is None or value == 0:
+            break
+        try:
+            target_addr = addr_factory.getAddress(f"{value:x}")
+        except Exception:  # noqa: BLE001
+            break
+        func = fm.getFunctionAt(target_addr)
+        if func is None:
+            break
+        results.append((func.getEntryPoint().toString(), func.getName()))
+    return results
+
+
 def _resolve_indirect_calls(ops: list, program) -> list[dict[str, Any]]:
-    """Resolve CALLIND targets where input[0] is a ram-space address of a known function."""
+    """Resolve CALLIND targets via direct address or table scanning."""
     function_manager = getattr(program, "getFunctionManager", None)
     fm = function_manager() if function_manager is not None else None
     if fm is None:
         return []
+    memory = getattr(program, "getMemory", None)
+    mem = memory() if memory is not None else None
+    addr_factory_fn = getattr(program, "getAddressFactory", None)
+    addr_factory = addr_factory_fn() if addr_factory_fn is not None else None
     out: list[dict[str, Any]] = []
+    seen_targets: set[str] = set()
     for op in ops:
         mnemonic = str(op.getMnemonic())
         if mnemonic != "CALLIND":
@@ -237,34 +339,65 @@ def _resolve_indirect_calls(ops: list, program) -> list[dict[str, Any]]:
         target_vn = inputs[0]
         if target_vn is None or target_vn.isConstant():
             continue
-        if _space_name(target_vn) != "ram":
+        seqnum = op.getSeqnum()
+        call_site = str(seqnum.getTarget().toString()) if seqnum else None
+        if call_site is None:
+            continue
+
+        if _space_name(target_vn) == "ram":
+            try:
+                addr = target_vn.getAddress()
+                addr_str = str(addr.toString())
+                func = fm.getFunctionAt(addr)
+                if func is None:
+                    func = fm.getFunctionContaining(addr)
+                if func is not None:
+                    target_entry = func.getEntryPoint().toString()
+                    if target_entry not in seen_targets:
+                        seen_targets.add(target_entry)
+                        out.append(
+                            {
+                                "call_site": call_site,
+                                "target_address": addr_str,
+                                "target_function_address": target_entry,
+                                "target_name": func.getName(),
+                                "reference_type": "COMPUTED_CALL",
+                                "address": target_entry,
+                                "name": func.getName(),
+                                "indirect": True,
+                            }
+                        )
+                    continue
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+        if mem is None or addr_factory is None:
             continue
         try:
-            addr = target_vn.getAddress()
-            addr_str = str(addr.toString())
-            func = fm.getFunctionAt(addr)
-            if func is None:
-                func = fm.getFunctionContaining(addr)
-            if func is None:
+            load_op = _trace_to_load(target_vn)
+            if load_op is None:
                 continue
-            seqnum = op.getSeqnum()
-            call_site = str(seqnum.getTarget().toString()) if seqnum else None
-            if call_site is None:
+            result = _extract_table_base(load_op)
+            if result is None:
                 continue
-            target_entry = func.getEntryPoint().toString()
-            target_name = func.getName()
-            out.append(
-                {
-                    "call_site": call_site,
-                    "target_address": addr_str,
-                    "target_function_address": target_entry,
-                    "target_name": target_name,
-                    "reference_type": "COMPUTED_CALL",
-                    "address": target_entry,
-                    "name": target_name,
-                    "indirect": True,
-                }
-            )
+            base_int, stride = result
+            entries = _scan_table_entries(mem, fm, base_int, stride, addr_factory)
+            for target_entry, target_name in entries:
+                if target_entry in seen_targets:
+                    continue
+                seen_targets.add(target_entry)
+                out.append(
+                    {
+                        "call_site": call_site,
+                        "target_address": target_entry,
+                        "target_function_address": target_entry,
+                        "target_name": target_name,
+                        "reference_type": "COMPUTED_CALL",
+                        "address": target_entry,
+                        "name": target_name,
+                        "indirect": True,
+                    }
+                )
         except Exception:  # noqa: BLE001, S112
             continue
     return out

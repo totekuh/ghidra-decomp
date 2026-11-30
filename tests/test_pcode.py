@@ -525,6 +525,153 @@ def test_resolve_indirect_calls_multiple_targets():
     assert names == {"op_add", "op_sub"}
 
 
+def _table_scan_program(functions, table_data, big_endian=False):
+    """Build a program with memory and address factory for table scan tests."""
+    memory = FakeMemory(table_data, writable=False, big_endian=big_endian)
+
+    def get_address(value):
+        return SimpleNamespace(
+            toString=lambda: value,
+            getAddressSpace=lambda: SimpleNamespace(getName=lambda: "ram"),
+        )
+
+    return SimpleNamespace(
+        getLanguageID=lambda: SimpleNamespace(toString=lambda: "x86:LE:64:default"),
+        getFunctionManager=lambda: SimpleNamespace(
+            getFunctionAt=lambda addr: functions.get(addr.toString()),
+            getFunctionContaining=lambda addr: functions.get(addr.toString()),
+        ),
+        getMemory=lambda: memory,
+        getRegister=lambda varnode: None,
+        getAddressFactory=lambda: SimpleNamespace(getAddress=get_address),
+    )
+
+
+def _build_table_callind(table_base_int, stride=8, call_addr="00087600"):
+    """Build a CALLIND → CAST → LOAD → PTRADD(PTRSUB(0, base), idx, stride) chain."""
+    ptrsub_out = FakeVarnode(0, space="unique")
+    ptrsub = FakeOp("PTRSUB", ptrsub_out, [const(0, 8), const(table_base_int, 8)])
+
+    index_vn = FakeVarnode(0x100, space="register")
+    ptradd_out = FakeVarnode(0, space="unique")
+    ptradd = FakeOp("PTRADD", ptradd_out, [ptrsub_out, index_vn, const(stride, 8)])
+
+    load_out = FakeVarnode(0, size=stride, space="unique")
+    load = FakeOp("LOAD", load_out, [const(433, 4), ptradd_out])
+
+    cast_out = FakeVarnode(0, size=stride, space="unique")
+    cast = FakeOp("CAST", cast_out, [load_out])
+
+    callind = FakeOp(
+        "CALLIND",
+        None,
+        [cast_out, FakeVarnode(0x300)],
+        addr=call_addr,
+    )
+    return [ptrsub, ptradd, load, cast, callind]
+
+
+def test_table_scan_resolves_ptradd_pattern():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401000"),
+    )
+    func_b = SimpleNamespace(
+        getName=lambda: "op_sub",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401010"),
+    )
+    table_data = {
+        "402000": (0x00401000, 8),
+        "402008": (0x00401010, 8),
+        "402010": (0, 8),
+    }
+    prog = _table_scan_program(
+        functions={
+            "00401000": func_a,
+            "401000": func_a,
+            "00401010": func_b,
+            "401010": func_b,
+        },
+        table_data=table_data,
+    )
+    ops = _build_table_callind(0x402000, stride=8)
+
+    edges = _resolve_indirect_calls(ops, prog)
+
+    assert len(edges) == 2
+    names = {e["target_name"] for e in edges}
+    assert names == {"op_add", "op_sub"}
+    assert all(e["indirect"] is True for e in edges)
+    assert all(e["reference_type"] == "COMPUTED_CALL" for e in edges)
+
+
+def test_table_scan_stops_at_non_function():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401000"),
+    )
+    table_data = {
+        "402000": (0x00401000, 8),
+        "402008": (0xDEADBEEF, 8),
+    }
+    prog = _table_scan_program(
+        functions={"00401000": func_a, "401000": func_a},
+        table_data=table_data,
+    )
+    ops = _build_table_callind(0x402000, stride=8)
+
+    edges = _resolve_indirect_calls(ops, prog)
+
+    assert len(edges) == 1
+    assert edges[0]["target_name"] == "op_add"
+
+
+def test_table_scan_skips_unresolvable_chain():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    prog = _table_scan_program(functions={}, table_data={})
+    call = FakeOp(
+        "CALLIND", None, [FakeVarnode(0x100, space="register"), FakeVarnode(0x300)]
+    )
+
+    edges = _resolve_indirect_calls([call], prog)
+
+    assert edges == []
+
+
+def test_table_scan_handles_direct_ptrsub_pattern():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "handler",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401000"),
+    )
+    table_data = {
+        "402000": (0x00401000, 8),
+        "402008": (0, 8),
+    }
+    prog = _table_scan_program(
+        functions={"00401000": func_a, "401000": func_a},
+        table_data=table_data,
+    )
+    ptrsub_out = FakeVarnode(0, space="unique")
+    FakeOp("PTRSUB", ptrsub_out, [const(0, 8), const(0x402000, 8)])
+    load_out = FakeVarnode(0, size=8, space="unique")
+    FakeOp("LOAD", load_out, [const(433, 4), ptrsub_out])
+    cast_out = FakeVarnode(0, size=8, space="unique")
+    FakeOp("CAST", cast_out, [load_out])
+    callind = FakeOp("CALLIND", None, [cast_out], addr="00087600")
+
+    edges = _resolve_indirect_calls([callind], prog)
+
+    assert len(edges) == 1
+    assert edges[0]["target_name"] == "handler"
+
+
 def test_blocks_expose_cfg_and_detect_back_edges():
     op0 = FakeOp(
         "INT_ADD", FakeVarnode(0x300), [FakeVarnode(0x100), const(1)], addr="0001"

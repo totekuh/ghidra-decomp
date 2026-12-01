@@ -1290,6 +1290,68 @@ def test_callother_userop_name_raises_skipped():
     assert payload["ops"][1]["original_userop"] == "movdqu"
 
 
+def test_callother_builtin_strncpy_resolved_with_explicit_length():
+    dest = FakeVarnode(0x200, size=8)
+    src = FakeVarnode(0x300, size=8)
+    callother = FakeOp(
+        "CALLOTHER", None, [const(0x10000004), dest, src, const(16)]
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={0x10000004: "builtin_strncpy"}),
+        schema_version=SCHEMA,
+    )
+
+    op = payload["ops"][0]
+    assert op["op"] == "STORE"
+    assert op["callother_resolved"] is True
+    assert op["original_userop"] == "builtin_strncpy"
+    assert op["inputs"][0] == {"const": 0, "size": 4}
+    assert op["inputs"][1]["size"] == 8
+    assert op["inputs"][2] == {"const": 0, "size": 16}
+
+
+def test_callother_builtin_memcpy_resolved_with_explicit_length():
+    dest = FakeVarnode(0x200, size=8)
+    src = FakeVarnode(0x300, size=8)
+    callother = FakeOp(
+        "CALLOTHER", None, [const(0x10000004), dest, src, const(32)]
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={0x10000004: "builtin_memcpy"}),
+        schema_version=SCHEMA,
+    )
+
+    op = payload["ops"][0]
+    assert op["op"] == "STORE"
+    assert op["callother_resolved"] is True
+    assert op["original_userop"] == "builtin_memcpy"
+    assert op["inputs"][2] == {"const": 0, "size": 32}
+
+
+def test_callother_sse_3_input_still_uses_src_size():
+    dest = FakeVarnode(0x200, size=8)
+    value = FakeVarnode(0x300, size=16)
+    callother = FakeOp("CALLOTHER", None, [const(73), dest, value])
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    op = payload["ops"][0]
+    assert op["op"] == "STORE"
+    assert op["inputs"][2]["size"] == 16
+    assert "const" not in op["inputs"][2] or op["inputs"][2].get("vn")
+
+
 def test_normal_store_not_annotated():
     store = FakeOp(
         "STORE",

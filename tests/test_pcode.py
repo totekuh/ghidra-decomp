@@ -115,10 +115,9 @@ class FakeVarnode:
 
     def getAddress(self):
         space_obj = SimpleNamespace(getName=lambda: self._space)
-        return SimpleNamespace(
-            getAddressSpace=lambda: space_obj,
-            toString=lambda: self._addr,
-        )
+        addr = _FakeAddress(self._addr)
+        addr.getAddressSpace = lambda: space_obj
+        return addr
 
     def getDef(self):
         return self._def
@@ -547,10 +546,9 @@ def _table_scan_program(functions, table_data, big_endian=False):
     memory = FakeMemory(table_data, writable=False, big_endian=big_endian)
 
     def get_address(value):
-        return SimpleNamespace(
-            toString=lambda: value,
-            getAddressSpace=lambda: SimpleNamespace(getName=lambda: "ram"),
-        )
+        addr = _FakeAddress(value)
+        addr.getAddressSpace = lambda: SimpleNamespace(getName=lambda: "ram")
+        return addr
 
     return SimpleNamespace(
         getLanguageID=lambda: SimpleNamespace(toString=lambda: "x86:LE:64:default"),
@@ -755,17 +753,45 @@ def test_stack_locals_report_array_capacity():
     assert buf["storage"]["stack_offset"] == -72
 
 
+class _FakeAddress:
+    """An address that supports .add(offset) and .toString()."""
+
+    def __init__(self, name: str):
+        self._name = name
+        try:
+            self._int = int(name, 16)
+        except ValueError:
+            self._int = None
+
+    def add(self, offset):
+        if self._int is None:
+            return _FakeAddress(self._name)
+        return _FakeAddress(f"{self._int + offset:08x}")
+
+    def toString(self):
+        return self._name
+
+
 class FakeMemory:
     def __init__(self, values, writable, big_endian=False):
         self._values = values  # addr string -> (int value, size)
         self._writable = writable
         self._big_endian = big_endian
+        self._flat: dict[int, int] = {}
+        for addr_str, (value, sz) in values.items():
+            base = int(addr_str, 16)
+            order = "big" if big_endian else "little"
+            for i, b in enumerate(value.to_bytes(sz, order)):
+                self._flat[base + i] = b
 
     def getBlock(self, addr):
         name = addr.toString()
         if name not in self._values:
             return None
         return SimpleNamespace(isWrite=lambda: self._writable)
+
+    def getByte(self, addr):
+        return self._flat.get(int(addr.toString(), 16), 0)
 
     def getBytes(self, addr, buf):
         value, _size = self._values[addr.toString()]
@@ -810,6 +836,61 @@ def test_rodata_skips_writable_globals():
     )
 
     assert payload["rodata"] == []
+
+
+# ── _read_unsigned byte-level reads ───────────────────────────────────
+
+
+def test_read_unsigned_reads_bytes_individually():
+    """_read_unsigned uses getByte per byte, not getBytes bulk transfer."""
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    memory = FakeMemory({"00120000": (0xDEADBEEF, 4)}, writable=False)
+    addr = _FakeAddress("00120000")
+    value = _read_unsigned(memory, addr, 4)
+    assert value == 0xDEADBEEF
+
+
+def test_read_unsigned_respects_endianness():
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    memory = FakeMemory({"00120000": (0x0102, 2)}, writable=False, big_endian=True)
+    addr = _FakeAddress("00120000")
+    assert _read_unsigned(memory, addr, 2) == 0x0102
+
+    memory_le = FakeMemory({"00120000": (0x0102, 2)}, writable=False, big_endian=False)
+    assert _read_unsigned(memory_le, _FakeAddress("00120000"), 2) == 0x0102
+
+
+def test_read_unsigned_returns_none_for_invalid_size():
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    memory = FakeMemory({"00120000": (0xFF, 1)}, writable=False)
+    addr = _FakeAddress("00120000")
+    assert _read_unsigned(memory, addr, 0) is None
+    assert _read_unsigned(memory, addr, 9) is None
+
+
+def test_read_unsigned_returns_none_when_getbyte_raises():
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    class _RaisingMemory:
+        def getByte(self, addr):
+            raise RuntimeError("unmapped")
+
+        def isBigEndian(self):
+            return False
+
+    assert _read_unsigned(_RaisingMemory(), _FakeAddress("00999000"), 4) is None
+
+
+def test_read_unsigned_8_byte_pointer():
+    """64-bit pointer read — the common case for table scanning."""
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    memory = FakeMemory({"00402000": (0x00401000, 8)}, writable=False)
+    addr = _FakeAddress("00402000")
+    assert _read_unsigned(memory, addr, 8) == 0x00401000
 
 
 def test_dwarf_param_type_overrides_generic_uchar_pointer():

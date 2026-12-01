@@ -469,7 +469,8 @@ def _read_unsigned(mem, addr, size: int) -> int | None:
         return None
     try:
         raw = bytearray(size)
-        mem.getBytes(addr, raw)
+        for i in range(size):
+            raw[i] = mem.getByte(addr.add(i)) & 0xFF
     except Exception:  # noqa: BLE001
         return None
     big_endian = True

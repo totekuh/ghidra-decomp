@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -98,3 +99,45 @@ class TestAddressTaken:
             assert "address_taken" in entry, (
                 f"{entry['name']} missing address_taken field"
             )
+
+
+class TestTableScanMemoryRead:
+    """The table scanner reads function pointers from memory via getByte.
+
+    This guards against regressions where bulk getBytes silently returns
+    zeros due to jpype buffer marshaling (the original bug).
+    """
+
+    def test_table_scan_resolves_multiple_targets(self, decomp_output):
+        cg = load_json(decomp_output, "callgraph.json")
+        dispatch = next((e for e in cg.values() if e["name"] == "dispatch"), None)
+        assert dispatch is not None
+        resolved = {
+            c["name"]
+            for c in dispatch["calls"]
+            if c.get("indirect") and c.get("reference_type") == "COMPUTED_CALL"
+        }
+        assert len(resolved) >= 2, (
+            f"table scanner should resolve multiple targets, got: {resolved}"
+        )
+
+    def test_rodata_values_are_nonzero(self, decomp_output):
+        """If _read_unsigned works, rodata values from read-only memory are real,
+        not the all-zeros that the broken getBytes path produced."""
+        functions = load_json(decomp_output, "functions.json")
+        pcode_records = [
+            r for r in functions if isinstance(r["artifacts"].get("pcode"), str)
+        ]
+        all_rodata = []
+        for record in pcode_records:
+            pcode = json.loads(
+                (decomp_output / record["artifacts"]["pcode"]).read_text(
+                    encoding="utf-8"
+                )
+            )
+            all_rodata.extend(pcode.get("rodata", []))
+        if not all_rodata:
+            pytest.skip("no rodata entries in this fixture")
+        assert all(entry["value"] != 0 for entry in all_rodata), (
+            f"rodata entry with value 0 suggests broken memory read: {all_rodata}"
+        )

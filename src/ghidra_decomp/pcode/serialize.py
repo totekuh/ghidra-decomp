@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from .analysis import _arch, _blocks, _calls, _rodata_reads, _stack_locals, _varnode_map
+from .analysis import (
+    _arch,
+    _blocks,
+    _calls,
+    _resolve_callother_stores,
+    _rodata_reads,
+    _stack_locals,
+    _varnode_map,
+)
 from .varnodes import _op_inputs, _varnode_ref, _VarnodeNamer
 
 
@@ -41,6 +49,8 @@ def serialize_high_function_with_context(
                 "inputs": [_varnode_ref(vn, namer) for vn in _op_inputs(op)],
             }
         )
+
+    _resolve_callother_stores(ops, program)
 
     entry = str(func.getEntryPoint().toString())
     body_ranges = [

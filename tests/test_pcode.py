@@ -115,10 +115,9 @@ class FakeVarnode:
 
     def getAddress(self):
         space_obj = SimpleNamespace(getName=lambda: self._space)
-        return SimpleNamespace(
-            getAddressSpace=lambda: space_obj,
-            toString=lambda: self._addr,
-        )
+        addr = _FakeAddress(self._addr)
+        addr.getAddressSpace = lambda: space_obj
+        return addr
 
     def getDef(self):
         return self._def
@@ -245,7 +244,11 @@ def fake_func(
 
 
 def fake_program(
-    functions=None, memory=None, arch="MIPS:LE:32:default", registers=None
+    functions=None,
+    memory=None,
+    arch="MIPS:LE:32:default",
+    registers=None,
+    userop_names=None,
 ):
     functions = functions or {}
     registers = registers or {}
@@ -254,15 +257,28 @@ def fake_program(
         name = registers.get(id(varnode))
         return SimpleNamespace(getName=lambda: name) if name is not None else None
 
-    return SimpleNamespace(
-        getLanguageID=lambda: SimpleNamespace(toString=lambda: arch),
-        getFunctionManager=lambda: SimpleNamespace(
+    attrs: dict = {
+        "getLanguageID": lambda: SimpleNamespace(toString=lambda: arch),
+        "getFunctionManager": lambda: SimpleNamespace(
             getFunctionAt=lambda addr: functions.get(addr.toString()),
             getFunctionContaining=lambda addr: functions.get(addr.toString()),
         ),
-        getMemory=lambda: memory,
-        getRegister=get_register,
-    )
+        "getMemory": lambda: memory,
+        "getRegister": get_register,
+    }
+    if userop_names is not None:
+
+        def _get_userop_name(uid):
+            name = userop_names.get(uid)
+            if name is None:
+                raise KeyError(uid)
+            return name
+
+        attrs["getLanguage"] = lambda: SimpleNamespace(
+            getUserDefinedOpName=_get_userop_name,
+            getLanguageID=lambda: SimpleNamespace(toString=lambda: arch),
+        )
+    return SimpleNamespace(**attrs)
 
 
 # --------------------------------------------------------------------------- #
@@ -407,7 +423,29 @@ def test_calls_resolve_callee_and_positional_args():
     assert entry["args"][2] == {"const": 0x40, "size": 4}
 
 
-def test_callind_has_null_callee():
+def test_callind_resolves_callee_when_target_is_known():
+    target_func = SimpleNamespace(
+        getName=lambda: "blit_gray",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00128200"),
+    )
+    call = FakeOp(
+        "CALLIND",
+        None,
+        [FakeVarnode(0x128200, space="ram", addr="00128200"), FakeVarnode(0x300)],
+    )
+    prog = fake_program(functions={"00128200": target_func})
+    payload = serialize_high_function(
+        fake_high_function([call]), fake_func(), prog, schema_version=SCHEMA
+    )
+
+    entry = payload["calls"][0]
+    assert entry["op"] == "CALLIND"
+    assert entry["callee"] == "blit_gray"
+    assert entry["callee_addr"] == "00128200"
+    assert len(entry["args"]) == 1
+
+
+def test_callind_has_null_callee_for_unresolvable_target():
     call = FakeOp(
         "CALLIND", None, [FakeVarnode(0x100, space="register"), FakeVarnode(0x300)]
     )
@@ -418,8 +456,235 @@ def test_callind_has_null_callee():
     entry = payload["calls"][0]
     assert entry["op"] == "CALLIND"
     assert entry["callee"] is None
-    assert entry["callee_addr"] is None
+    assert entry["callee_addr"] == "register:100"
     assert len(entry["args"]) == 1
+
+
+def test_resolve_indirect_calls_ram_space_target():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    target_func = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00102000"),
+    )
+    call = FakeOp(
+        "CALLIND",
+        None,
+        [FakeVarnode(0x102000, space="ram", addr="00102000"), FakeVarnode(0x300)],
+        addr="00087600",
+    )
+    prog = fake_program(functions={"00102000": target_func})
+
+    edges = _resolve_indirect_calls([call], prog)
+
+    assert len(edges) == 1
+    assert edges[0]["target_name"] == "op_add"
+    assert edges[0]["target_function_address"] == "00102000"
+    assert edges[0]["reference_type"] == "COMPUTED_CALL"
+    assert edges[0]["indirect"] is True
+    assert edges[0]["call_site"] == "00087600"
+
+
+def test_resolve_indirect_calls_skips_register_space():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    call = FakeOp(
+        "CALLIND", None, [FakeVarnode(0x100, space="register"), FakeVarnode(0x300)]
+    )
+    edges = _resolve_indirect_calls([call], fake_program())
+
+    assert edges == []
+
+
+def test_resolve_indirect_calls_skips_unknown_address():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    call = FakeOp(
+        "CALLIND",
+        None,
+        [FakeVarnode(0x999000, space="ram", addr="00999000"), FakeVarnode(0x300)],
+    )
+    edges = _resolve_indirect_calls([call], fake_program())
+
+    assert edges == []
+
+
+def test_resolve_indirect_calls_multiple_targets():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00102000"),
+    )
+    func_b = SimpleNamespace(
+        getName=lambda: "op_sub",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00103000"),
+    )
+    call_a = FakeOp(
+        "CALLIND",
+        None,
+        [FakeVarnode(0x102000, space="ram", addr="00102000")],
+        addr="00087600",
+    )
+    call_b = FakeOp(
+        "CALLIND",
+        None,
+        [FakeVarnode(0x103000, space="ram", addr="00103000")],
+        addr="00087610",
+    )
+    prog = fake_program(functions={"00102000": func_a, "00103000": func_b})
+
+    edges = _resolve_indirect_calls([call_a, call_b], prog)
+
+    assert len(edges) == 2
+    names = {e["target_name"] for e in edges}
+    assert names == {"op_add", "op_sub"}
+
+
+def _table_scan_program(functions, table_data, big_endian=False):
+    """Build a program with memory and address factory for table scan tests."""
+    memory = FakeMemory(table_data, writable=False, big_endian=big_endian)
+
+    def get_address(value):
+        addr = _FakeAddress(value)
+        addr.getAddressSpace = lambda: SimpleNamespace(getName=lambda: "ram")
+        return addr
+
+    return SimpleNamespace(
+        getLanguageID=lambda: SimpleNamespace(toString=lambda: "x86:LE:64:default"),
+        getFunctionManager=lambda: SimpleNamespace(
+            getFunctionAt=lambda addr: functions.get(addr.toString()),
+            getFunctionContaining=lambda addr: functions.get(addr.toString()),
+        ),
+        getMemory=lambda: memory,
+        getRegister=lambda varnode: None,
+        getAddressFactory=lambda: SimpleNamespace(getAddress=get_address),
+    )
+
+
+def _build_table_callind(table_base_int, stride=8, call_addr="00087600"):
+    """Build a CALLIND → CAST → LOAD → PTRADD(PTRSUB(0, base), idx, stride) chain."""
+    ptrsub_out = FakeVarnode(0, space="unique")
+    ptrsub = FakeOp("PTRSUB", ptrsub_out, [const(0, 8), const(table_base_int, 8)])
+
+    index_vn = FakeVarnode(0x100, space="register")
+    ptradd_out = FakeVarnode(0, space="unique")
+    ptradd = FakeOp("PTRADD", ptradd_out, [ptrsub_out, index_vn, const(stride, 8)])
+
+    load_out = FakeVarnode(0, size=stride, space="unique")
+    load = FakeOp("LOAD", load_out, [const(433, 4), ptradd_out])
+
+    cast_out = FakeVarnode(0, size=stride, space="unique")
+    cast = FakeOp("CAST", cast_out, [load_out])
+
+    callind = FakeOp(
+        "CALLIND",
+        None,
+        [cast_out, FakeVarnode(0x300)],
+        addr=call_addr,
+    )
+    return [ptrsub, ptradd, load, cast, callind]
+
+
+def test_table_scan_resolves_ptradd_pattern():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401000"),
+    )
+    func_b = SimpleNamespace(
+        getName=lambda: "op_sub",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401010"),
+    )
+    table_data = {
+        "402000": (0x00401000, 8),
+        "402008": (0x00401010, 8),
+        "402010": (0, 8),
+    }
+    prog = _table_scan_program(
+        functions={
+            "00401000": func_a,
+            "401000": func_a,
+            "00401010": func_b,
+            "401010": func_b,
+        },
+        table_data=table_data,
+    )
+    ops = _build_table_callind(0x402000, stride=8)
+
+    edges = _resolve_indirect_calls(ops, prog)
+
+    assert len(edges) == 2
+    names = {e["target_name"] for e in edges}
+    assert names == {"op_add", "op_sub"}
+    assert all(e["indirect"] is True for e in edges)
+    assert all(e["reference_type"] == "COMPUTED_CALL" for e in edges)
+
+
+def test_table_scan_stops_at_non_function():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401000"),
+    )
+    table_data = {
+        "402000": (0x00401000, 8),
+        "402008": (0xDEADBEEF, 8),
+    }
+    prog = _table_scan_program(
+        functions={"00401000": func_a, "401000": func_a},
+        table_data=table_data,
+    )
+    ops = _build_table_callind(0x402000, stride=8)
+
+    edges = _resolve_indirect_calls(ops, prog)
+
+    assert len(edges) == 1
+    assert edges[0]["target_name"] == "op_add"
+
+
+def test_table_scan_skips_unresolvable_chain():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    prog = _table_scan_program(functions={}, table_data={})
+    call = FakeOp(
+        "CALLIND", None, [FakeVarnode(0x100, space="register"), FakeVarnode(0x300)]
+    )
+
+    edges = _resolve_indirect_calls([call], prog)
+
+    assert edges == []
+
+
+def test_table_scan_handles_direct_ptrsub_pattern():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "handler",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401000"),
+    )
+    table_data = {
+        "402000": (0x00401000, 8),
+        "402008": (0, 8),
+    }
+    prog = _table_scan_program(
+        functions={"00401000": func_a, "401000": func_a},
+        table_data=table_data,
+    )
+    ptrsub_out = FakeVarnode(0, space="unique")
+    FakeOp("PTRSUB", ptrsub_out, [const(0, 8), const(0x402000, 8)])
+    load_out = FakeVarnode(0, size=8, space="unique")
+    FakeOp("LOAD", load_out, [const(433, 4), ptrsub_out])
+    cast_out = FakeVarnode(0, size=8, space="unique")
+    FakeOp("CAST", cast_out, [load_out])
+    callind = FakeOp("CALLIND", None, [cast_out], addr="00087600")
+
+    edges = _resolve_indirect_calls([callind], prog)
+
+    assert len(edges) == 1
+    assert edges[0]["target_name"] == "handler"
 
 
 def test_blocks_expose_cfg_and_detect_back_edges():
@@ -488,17 +753,45 @@ def test_stack_locals_report_array_capacity():
     assert buf["storage"]["stack_offset"] == -72
 
 
+class _FakeAddress:
+    """An address that supports .add(offset) and .toString()."""
+
+    def __init__(self, name: str):
+        self._name = name
+        try:
+            self._int = int(name, 16)
+        except ValueError:
+            self._int = None
+
+    def add(self, offset):
+        if self._int is None:
+            return _FakeAddress(self._name)
+        return _FakeAddress(f"{self._int + offset:08x}")
+
+    def toString(self):
+        return self._name
+
+
 class FakeMemory:
     def __init__(self, values, writable, big_endian=False):
         self._values = values  # addr string -> (int value, size)
         self._writable = writable
         self._big_endian = big_endian
+        self._flat: dict[int, int] = {}
+        for addr_str, (value, sz) in values.items():
+            base = int(addr_str, 16)
+            order = "big" if big_endian else "little"
+            for i, b in enumerate(value.to_bytes(sz, order)):
+                self._flat[base + i] = b
 
     def getBlock(self, addr):
         name = addr.toString()
         if name not in self._values:
             return None
         return SimpleNamespace(isWrite=lambda: self._writable)
+
+    def getByte(self, addr):
+        return self._flat.get(int(addr.toString(), 16), 0)
 
     def getBytes(self, addr, buf):
         value, _size = self._values[addr.toString()]
@@ -543,6 +836,61 @@ def test_rodata_skips_writable_globals():
     )
 
     assert payload["rodata"] == []
+
+
+# ── _read_unsigned byte-level reads ───────────────────────────────────
+
+
+def test_read_unsigned_reads_bytes_individually():
+    """_read_unsigned uses getByte per byte, not getBytes bulk transfer."""
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    memory = FakeMemory({"00120000": (0xDEADBEEF, 4)}, writable=False)
+    addr = _FakeAddress("00120000")
+    value = _read_unsigned(memory, addr, 4)
+    assert value == 0xDEADBEEF
+
+
+def test_read_unsigned_respects_endianness():
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    memory = FakeMemory({"00120000": (0x0102, 2)}, writable=False, big_endian=True)
+    addr = _FakeAddress("00120000")
+    assert _read_unsigned(memory, addr, 2) == 0x0102
+
+    memory_le = FakeMemory({"00120000": (0x0102, 2)}, writable=False, big_endian=False)
+    assert _read_unsigned(memory_le, _FakeAddress("00120000"), 2) == 0x0102
+
+
+def test_read_unsigned_returns_none_for_invalid_size():
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    memory = FakeMemory({"00120000": (0xFF, 1)}, writable=False)
+    addr = _FakeAddress("00120000")
+    assert _read_unsigned(memory, addr, 0) is None
+    assert _read_unsigned(memory, addr, 9) is None
+
+
+def test_read_unsigned_returns_none_when_getbyte_raises():
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    class _RaisingMemory:
+        def getByte(self, addr):
+            raise RuntimeError("unmapped")
+
+        def isBigEndian(self):
+            return False
+
+    assert _read_unsigned(_RaisingMemory(), _FakeAddress("00999000"), 4) is None
+
+
+def test_read_unsigned_8_byte_pointer():
+    """64-bit pointer read — the common case for table scanning."""
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    memory = FakeMemory({"00402000": (0x00401000, 8)}, writable=False)
+    addr = _FakeAddress("00402000")
+    assert _read_unsigned(memory, addr, 8) == 0x00401000
 
 
 def test_dwarf_param_type_overrides_generic_uchar_pointer():
@@ -765,3 +1113,203 @@ def test_dwarf_param_type_ignores_analysis_sourced_params():
 
     entries = {e["highvar"]: e for e in payload["varnodes"]}
     assert entries["buffer"]["type"] == "uchar * *"
+
+
+# ── CALLOTHER → STORE resolution ──────────────────────────────────────
+
+
+def test_callother_known_write_resolved_to_store():
+    dest = FakeVarnode(0x200, size=8)
+    value = FakeVarnode(0x300, size=16)
+    callother = FakeOp("CALLOTHER", None, [const(73), dest, value])
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    op = payload["ops"][0]
+    assert op["op"] == "STORE"
+    assert op["callother_resolved"] is True
+    assert op["original_userop"] == "movdqu"
+    assert op["inputs"][0] == {"const": 0, "size": 4}
+    assert op["inputs"][1]["size"] == 8
+    assert op["inputs"][2]["size"] == 16
+
+
+def test_callother_multiple_resolved_independently():
+    dest_a = FakeVarnode(0x200, size=8)
+    dest_b = FakeVarnode(0x400, size=8)
+    val_a = FakeVarnode(0x300, size=16)
+    val_b = FakeVarnode(0x500, size=16)
+    op_a = FakeOp("CALLOTHER", None, [const(73), dest_a, val_a])
+    op_b = FakeOp("CALLOTHER", None, [const(74), dest_b, val_b])
+
+    payload = serialize_high_function(
+        fake_high_function([op_a, op_b]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu", 74: "movdqa"}),
+        schema_version=SCHEMA,
+    )
+
+    assert payload["ops"][0]["op"] == "STORE"
+    assert payload["ops"][0]["original_userop"] == "movdqu"
+    assert payload["ops"][1]["op"] == "STORE"
+    assert payload["ops"][1]["original_userop"] == "movdqa"
+
+
+def test_callother_resolved_store_preserves_varnode_ids():
+    dest = FakeVarnode(0x200, size=8)
+    value = FakeVarnode(0x300, size=16)
+    callother = FakeOp("CALLOTHER", None, [const(73), dest, value])
+    user = FakeOp("COPY", FakeVarnode(0x600), [dest])
+
+    payload = serialize_high_function(
+        fake_high_function([callother, user]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    resolved_dest_id = payload["ops"][0]["inputs"][1]["vn"]
+    copy_input_id = payload["ops"][1]["inputs"][0]["vn"]
+    assert resolved_dest_id == copy_input_id
+
+
+def test_callother_avx_variant_resolved():
+    callother = FakeOp(
+        "CALLOTHER",
+        None,
+        [const(90), FakeVarnode(0x200, size=8), FakeVarnode(0x300, size=32)],
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={90: "vmovdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    op = payload["ops"][0]
+    assert op["op"] == "STORE"
+    assert op["original_userop"] == "vmovdqu"
+    assert op["inputs"][2]["size"] == 32
+
+
+def test_callother_unknown_userop_stays_callother():
+    callother = FakeOp(
+        "CALLOTHER",
+        None,
+        [const(99), FakeVarnode(0x200, size=8), FakeVarnode(0x300, size=16)],
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={99: "aes_encrypt"}),
+        schema_version=SCHEMA,
+    )
+
+    op = payload["ops"][0]
+    assert op["op"] == "CALLOTHER"
+    assert "callother_resolved" not in op
+
+
+def test_callother_fewer_than_three_inputs_stays():
+    callother = FakeOp("CALLOTHER", None, [const(73), FakeVarnode(0x200, size=8)])
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    assert payload["ops"][0]["op"] == "CALLOTHER"
+
+
+def test_callother_with_output_stays():
+    output_vn = FakeVarnode(0x600, size=16)
+    callother = FakeOp(
+        "CALLOTHER",
+        output_vn,
+        [const(73), FakeVarnode(0x200, size=8), FakeVarnode(0x300, size=16)],
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    assert payload["ops"][0]["op"] == "CALLOTHER"
+    assert "callother_resolved" not in payload["ops"][0]
+
+
+def test_callother_no_language_api_no_crash():
+    callother = FakeOp(
+        "CALLOTHER",
+        None,
+        [const(73), FakeVarnode(0x200, size=8), FakeVarnode(0x300, size=16)],
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(),
+        schema_version=SCHEMA,
+    )
+
+    assert payload["ops"][0]["op"] == "CALLOTHER"
+
+
+def test_callother_userop_name_raises_skipped():
+    good = FakeOp(
+        "CALLOTHER",
+        None,
+        [const(73), FakeVarnode(0x200, size=8), FakeVarnode(0x300, size=16)],
+    )
+    bad = FakeOp(
+        "CALLOTHER",
+        None,
+        [const(999), FakeVarnode(0x400, size=8), FakeVarnode(0x500, size=16)],
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([bad, good]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    assert payload["ops"][0]["op"] == "CALLOTHER"
+    assert payload["ops"][1]["op"] == "STORE"
+    assert payload["ops"][1]["original_userop"] == "movdqu"
+
+
+def test_normal_store_not_annotated():
+    store = FakeOp(
+        "STORE",
+        None,
+        [const(0), FakeVarnode(0x200, size=8), FakeVarnode(0x300, size=4)],
+    )
+    callother = FakeOp(
+        "CALLOTHER",
+        None,
+        [const(73), FakeVarnode(0x400, size=8), FakeVarnode(0x500, size=16)],
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([store, callother]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    assert payload["ops"][0]["op"] == "STORE"
+    assert "callother_resolved" not in payload["ops"][0]
+    assert payload["ops"][1]["op"] == "STORE"
+    assert payload["ops"][1]["callother_resolved"] is True

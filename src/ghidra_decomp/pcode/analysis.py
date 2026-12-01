@@ -484,6 +484,69 @@ def _read_unsigned(mem, addr, size: int) -> int | None:
     return value
 
 
+_CALLOTHER_WRITE_OPS = frozenset(
+    {
+        "movdqu",
+        "movdqa",
+        "movups",
+        "movaps",
+        "movupd",
+        "movapd",
+        "vmovdqu",
+        "vmovdqa",
+        "vmovups",
+        "vmovaps",
+        "vmovupd",
+        "vmovapd",
+    }
+)
+
+
+def _resolve_callother_stores(ops: list[dict[str, Any]], program) -> None:
+    """Resolve CALLOTHER ops that represent memory writes into STORE ops.
+
+    Mutates *ops* in place.  Only userops whose lowercase name appears in
+    :data:`_CALLOTHER_WRITE_OPS` are rewritten; everything else is left
+    untouched.
+    """
+    get_language = getattr(program, "getLanguage", None)
+    if get_language is None:
+        return
+    try:
+        language = get_language()
+    except Exception:  # noqa: BLE001
+        return
+    get_userop_name = getattr(language, "getUserDefinedOpName", None)
+    if get_userop_name is None:
+        return
+
+    for op_dict in ops:
+        if op_dict["op"] != "CALLOTHER":
+            continue
+        if op_dict["output"] is not None:
+            continue
+        inputs = op_dict["inputs"]
+        if len(inputs) < 3:
+            continue
+        userop_input = inputs[0]
+        if "const" not in userop_input:
+            continue
+        try:
+            userop_name = str(get_userop_name(userop_input["const"]))
+        except Exception:  # noqa: BLE001, S112
+            continue
+        if userop_name.lower() not in _CALLOTHER_WRITE_OPS:
+            continue
+        op_dict["op"] = "STORE"
+        op_dict["callother_resolved"] = True
+        op_dict["original_userop"] = userop_name
+        op_dict["inputs"] = [
+            {"const": 0, "size": userop_input["size"]},
+            inputs[1],
+            inputs[2],
+        ]
+
+
 def _arch(program) -> str | None:
     """Ghidra language id, e.g. ``MIPS:LE:32:default``."""
     try:

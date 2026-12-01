@@ -245,7 +245,11 @@ def fake_func(
 
 
 def fake_program(
-    functions=None, memory=None, arch="MIPS:LE:32:default", registers=None
+    functions=None,
+    memory=None,
+    arch="MIPS:LE:32:default",
+    registers=None,
+    userop_names=None,
 ):
     functions = functions or {}
     registers = registers or {}
@@ -254,15 +258,28 @@ def fake_program(
         name = registers.get(id(varnode))
         return SimpleNamespace(getName=lambda: name) if name is not None else None
 
-    return SimpleNamespace(
-        getLanguageID=lambda: SimpleNamespace(toString=lambda: arch),
-        getFunctionManager=lambda: SimpleNamespace(
+    attrs: dict = {
+        "getLanguageID": lambda: SimpleNamespace(toString=lambda: arch),
+        "getFunctionManager": lambda: SimpleNamespace(
             getFunctionAt=lambda addr: functions.get(addr.toString()),
             getFunctionContaining=lambda addr: functions.get(addr.toString()),
         ),
-        getMemory=lambda: memory,
-        getRegister=get_register,
-    )
+        "getMemory": lambda: memory,
+        "getRegister": get_register,
+    }
+    if userop_names is not None:
+
+        def _get_userop_name(uid):
+            name = userop_names.get(uid)
+            if name is None:
+                raise KeyError(uid)
+            return name
+
+        attrs["getLanguage"] = lambda: SimpleNamespace(
+            getUserDefinedOpName=_get_userop_name,
+            getLanguageID=lambda: SimpleNamespace(toString=lambda: arch),
+        )
+    return SimpleNamespace(**attrs)
 
 
 # --------------------------------------------------------------------------- #
@@ -1015,3 +1032,203 @@ def test_dwarf_param_type_ignores_analysis_sourced_params():
 
     entries = {e["highvar"]: e for e in payload["varnodes"]}
     assert entries["buffer"]["type"] == "uchar * *"
+
+
+# ── CALLOTHER → STORE resolution ──────────────────────────────────────
+
+
+def test_callother_known_write_resolved_to_store():
+    dest = FakeVarnode(0x200, size=8)
+    value = FakeVarnode(0x300, size=16)
+    callother = FakeOp("CALLOTHER", None, [const(73), dest, value])
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    op = payload["ops"][0]
+    assert op["op"] == "STORE"
+    assert op["callother_resolved"] is True
+    assert op["original_userop"] == "movdqu"
+    assert op["inputs"][0] == {"const": 0, "size": 4}
+    assert op["inputs"][1]["size"] == 8
+    assert op["inputs"][2]["size"] == 16
+
+
+def test_callother_multiple_resolved_independently():
+    dest_a = FakeVarnode(0x200, size=8)
+    dest_b = FakeVarnode(0x400, size=8)
+    val_a = FakeVarnode(0x300, size=16)
+    val_b = FakeVarnode(0x500, size=16)
+    op_a = FakeOp("CALLOTHER", None, [const(73), dest_a, val_a])
+    op_b = FakeOp("CALLOTHER", None, [const(74), dest_b, val_b])
+
+    payload = serialize_high_function(
+        fake_high_function([op_a, op_b]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu", 74: "movdqa"}),
+        schema_version=SCHEMA,
+    )
+
+    assert payload["ops"][0]["op"] == "STORE"
+    assert payload["ops"][0]["original_userop"] == "movdqu"
+    assert payload["ops"][1]["op"] == "STORE"
+    assert payload["ops"][1]["original_userop"] == "movdqa"
+
+
+def test_callother_resolved_store_preserves_varnode_ids():
+    dest = FakeVarnode(0x200, size=8)
+    value = FakeVarnode(0x300, size=16)
+    callother = FakeOp("CALLOTHER", None, [const(73), dest, value])
+    user = FakeOp("COPY", FakeVarnode(0x600), [dest])
+
+    payload = serialize_high_function(
+        fake_high_function([callother, user]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    resolved_dest_id = payload["ops"][0]["inputs"][1]["vn"]
+    copy_input_id = payload["ops"][1]["inputs"][0]["vn"]
+    assert resolved_dest_id == copy_input_id
+
+
+def test_callother_avx_variant_resolved():
+    callother = FakeOp(
+        "CALLOTHER",
+        None,
+        [const(90), FakeVarnode(0x200, size=8), FakeVarnode(0x300, size=32)],
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={90: "vmovdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    op = payload["ops"][0]
+    assert op["op"] == "STORE"
+    assert op["original_userop"] == "vmovdqu"
+    assert op["inputs"][2]["size"] == 32
+
+
+def test_callother_unknown_userop_stays_callother():
+    callother = FakeOp(
+        "CALLOTHER",
+        None,
+        [const(99), FakeVarnode(0x200, size=8), FakeVarnode(0x300, size=16)],
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={99: "aes_encrypt"}),
+        schema_version=SCHEMA,
+    )
+
+    op = payload["ops"][0]
+    assert op["op"] == "CALLOTHER"
+    assert "callother_resolved" not in op
+
+
+def test_callother_fewer_than_three_inputs_stays():
+    callother = FakeOp("CALLOTHER", None, [const(73), FakeVarnode(0x200, size=8)])
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    assert payload["ops"][0]["op"] == "CALLOTHER"
+
+
+def test_callother_with_output_stays():
+    output_vn = FakeVarnode(0x600, size=16)
+    callother = FakeOp(
+        "CALLOTHER",
+        output_vn,
+        [const(73), FakeVarnode(0x200, size=8), FakeVarnode(0x300, size=16)],
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    assert payload["ops"][0]["op"] == "CALLOTHER"
+    assert "callother_resolved" not in payload["ops"][0]
+
+
+def test_callother_no_language_api_no_crash():
+    callother = FakeOp(
+        "CALLOTHER",
+        None,
+        [const(73), FakeVarnode(0x200, size=8), FakeVarnode(0x300, size=16)],
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([callother]),
+        fake_func(),
+        fake_program(),
+        schema_version=SCHEMA,
+    )
+
+    assert payload["ops"][0]["op"] == "CALLOTHER"
+
+
+def test_callother_userop_name_raises_skipped():
+    good = FakeOp(
+        "CALLOTHER",
+        None,
+        [const(73), FakeVarnode(0x200, size=8), FakeVarnode(0x300, size=16)],
+    )
+    bad = FakeOp(
+        "CALLOTHER",
+        None,
+        [const(999), FakeVarnode(0x400, size=8), FakeVarnode(0x500, size=16)],
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([bad, good]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    assert payload["ops"][0]["op"] == "CALLOTHER"
+    assert payload["ops"][1]["op"] == "STORE"
+    assert payload["ops"][1]["original_userop"] == "movdqu"
+
+
+def test_normal_store_not_annotated():
+    store = FakeOp(
+        "STORE",
+        None,
+        [const(0), FakeVarnode(0x200, size=8), FakeVarnode(0x300, size=4)],
+    )
+    callother = FakeOp(
+        "CALLOTHER",
+        None,
+        [const(73), FakeVarnode(0x400, size=8), FakeVarnode(0x500, size=16)],
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([store, callother]),
+        fake_func(),
+        fake_program(userop_names={73: "movdqu"}),
+        schema_version=SCHEMA,
+    )
+
+    assert payload["ops"][0]["op"] == "STORE"
+    assert "callother_resolved" not in payload["ops"][0]
+    assert payload["ops"][1]["op"] == "STORE"
+    assert payload["ops"][1]["callother_resolved"] is True

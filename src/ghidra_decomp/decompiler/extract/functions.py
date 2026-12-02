@@ -107,6 +107,107 @@ def _extract_unowned_references(program, owned_references: list[dict]) -> list[d
     return result
 
 
+_ADDRESS_TAKEN_REF_TYPES = frozenset({"DATA", "INDIRECTION"})
+
+
+def _resolve_address_taken(
+    program, records: list[dict], record_by_address: dict[str, dict]
+) -> None:
+    """Mark functions whose addresses appear in pointer tables or callbacks.
+
+    For each function, queries ``getReferencesTo()`` on its entry point.
+    Sets ``address_taken=True`` when DATA/INDIRECTION refs exist.
+    Adds indirect caller edges where the referring site is inside a known function.
+    """
+    ref_manager = program.getReferenceManager()
+    fm = program.getFunctionManager()
+    memory = program.getMemory()
+    addr_factory = program.getAddressFactory()
+
+    for record in records:
+        address_taken = False
+        try:
+            addr = addr_factory.getAddress(record["address"])
+        except Exception:  # noqa: BLE001
+            record["address_taken"] = False
+            continue
+        if addr is None:
+            record["address_taken"] = False
+            continue
+
+        existing_callers = {
+            (item["address"], item.get("call_site")) for item in record["called_by"]
+        }
+
+        for ref in ref_manager.getReferencesTo(addr):
+            ref_type_str = str(ref.getReferenceType())
+            if ref_type_str not in _ADDRESS_TAKEN_REF_TYPES:
+                continue
+            address_taken = True
+            from_addr = ref.getFromAddress()
+            caller = fm.getFunctionContaining(from_addr)
+            if caller is not None:
+                _add_indirect_caller(
+                    record, record_by_address, caller, from_addr, existing_callers
+                )
+                continue
+
+            block = memory.getBlock(from_addr) if memory is not None else None
+            if block is not None and not block.isExecute():
+                for hop_ref in ref_manager.getReferencesTo(from_addr):
+                    hop_caller = fm.getFunctionContaining(hop_ref.getFromAddress())
+                    if hop_caller is not None:
+                        _add_indirect_caller(
+                            record,
+                            record_by_address,
+                            hop_caller,
+                            hop_ref.getFromAddress(),
+                            existing_callers,
+                        )
+
+        record["address_taken"] = address_taken
+
+
+def _add_indirect_caller(
+    target_record: dict,
+    record_by_address: dict[str, dict],
+    caller_func,
+    call_site_addr,
+    existing_callers: set,
+) -> None:
+    """Append an indirect caller edge if not already present."""
+    caller_address = caller_func.getEntryPoint().toString()
+    call_site = call_site_addr.toString()
+    if (caller_address, call_site) in existing_callers:
+        return
+    existing_callers.add((caller_address, call_site))
+
+    caller_name = caller_func.getName()
+    target_record["called_by"].append(
+        {
+            "call_site": call_site,
+            "address": caller_address,
+            "name": caller_name,
+            "reference_type": "DATA_INDIRECT",
+            "indirect": True,
+        }
+    )
+    caller_record = record_by_address.get(caller_address)
+    if caller_record is not None:
+        caller_record["calls"].append(
+            {
+                "call_site": call_site,
+                "target_address": target_record["address"],
+                "target_function_address": target_record["address"],
+                "target_name": target_record["name"],
+                "reference_type": "DATA_INDIRECT",
+                "address": target_record["address"],
+                "name": target_record["name"],
+                "indirect": True,
+            }
+        )
+
+
 def _body_ranges(body) -> list[dict[str, str]]:
     """Represent all ranges in a potentially non-contiguous function body."""
     return [
@@ -256,5 +357,6 @@ __all__ = [
     "_extract_sections",
     "_extract_strings",
     "_extract_symbols",
+    "_resolve_address_taken",
     "json_line",
 ]

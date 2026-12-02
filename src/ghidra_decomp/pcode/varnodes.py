@@ -185,7 +185,7 @@ def _is_generic_pointer(type_name: str) -> bool:
     return stripped in _GENERIC_BASE_TYPES
 
 
-_DEBUG_SOURCES = frozenset({"User Defined", "Imported"})
+_DEBUG_SOURCES = frozenset({"user defined", "imported"})
 
 
 def _dwarf_param_types(func) -> dict[str, str]:
@@ -204,7 +204,7 @@ def _dwarf_param_types(func) -> dict[str, str]:
         source = str(get_source())
     except Exception:  # noqa: BLE001
         return {}
-    if source not in _DEBUG_SOURCES:
+    if source.lower().replace("_", " ") not in _DEBUG_SOURCES:
         return {}
     get_params = getattr(func, "getParameters", None)
     if get_params is None:

@@ -116,10 +116,24 @@ def filter_referenced_types(
     }
 
 
-def _strip_pointer(type_name: str) -> str:
-    """Strip pointer suffix from a type name."""
-    if type_name.endswith(" *"):
-        return type_name[:-2]
-    if type_name.endswith("*"):
-        return type_name[:-1].rstrip()
-    return type_name
+def _strip_pointer(type_name: str | None) -> str:
+    """Strip all pointer decorations from a type name, returning the base type.
+
+    Handles multi-level pointers (``int **``), spacing variants (``int*``,
+    ``int *``), and trailing whitespace.  Returns the input unchanged for
+    non-pointer types, function pointers (``void (*)(int)``), and array
+    pointers (``int (*)[10]``) where the ``*`` is not a trailing suffix.
+    """
+    if not type_name:
+        return type_name or ""
+
+    result = type_name.rstrip()
+
+    # Only strip trailing '*' characters (with optional surrounding whitespace).
+    # Stop when the remaining string no longer ends with '*' — this naturally
+    # leaves function-pointer and array-pointer syntax intact because their '*'
+    # is never the final character.
+    while result.endswith("*"):
+        result = result[:-1].rstrip()
+
+    return result

@@ -47,8 +47,29 @@ __attribute__((noinline)) int bounded_copy(const char *src, unsigned n) {
     return buf[0];
 }
 
+/* An SSE wide store that Ghidra lifts as CALLOTHER in high pcode.
+ * On x86, the inline movdqu forces a 128-bit write; the resolution pass
+ * should rewrite the resulting CALLOTHER to a STORE.  On other arches
+ * the function is a no-op stub so the link still succeeds. */
+#if defined(__i386__) || defined(__x86_64__)
+__attribute__((noinline)) void wide_store_sse(char *dst) {
+    __asm__ volatile (
+        "pxor %%xmm0, %%xmm0\n\t"
+        "movdqu %%xmm0, (%0)"
+        :
+        : "r"(dst)
+        : "xmm0", "memory"
+    );
+}
+#else
+__attribute__((noinline)) void wide_store_sse(char *dst) {
+    (void)dst;
+}
+#endif
+
 void entry(void) {
     static const char src[80];
     volatile unsigned n = 72;
     g_sink = (unsigned)bounded_copy(src, n);
+    wide_store_sse(g_pool);
 }

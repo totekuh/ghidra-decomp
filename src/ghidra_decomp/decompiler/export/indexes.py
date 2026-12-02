@@ -141,6 +141,7 @@ def write_indexes_and_manifest(
             "address": record["address"],
             "calls": record["calls"],
             "called_by": record["called_by"],
+            "address_taken": record.get("address_taken", False),
         }
         for record in records
     }

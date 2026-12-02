@@ -26,7 +26,7 @@ changes label visibility. Nothing is duplicated and no condition is mangled.
 
 from __future__ import annotations
 
-from ._parser import apply_edits, node_text, parse
+from ._parser import apply_edits, braces_balanced, node_text, parse
 from .prelude import negate_condition
 
 
@@ -113,6 +113,10 @@ def _collect_block_edits(block, source: str, edits: list) -> None:
         if not intervening.strip():
             # Goto jumps straight to the next statement: a no-op. Drop it.
             replacement = ""
+        elif not braces_balanced(intervening):
+            # Intervening text has unbalanced braces (malformed Ghidra
+            # output); wrapping it in a new block would produce garbage.
+            continue
         else:
             body = _reindent(intervening)
             replacement = f"{indent}if ({negated}) {{{body}{indent}}}\n"

@@ -46,6 +46,61 @@ def has_error(node: ts.Node) -> bool:
     return node.has_error
 
 
+def braces_balanced(source: str) -> bool:
+    """Check that brace depth never goes negative and ends at zero.
+
+    Skips braces inside string/char literals and C comments so that
+    ``"{"`` or ``'}'`` do not throw off the count.  Returns *False* for
+    input where Ghidra emitted an extra ``}`` (depth goes negative) or
+    left one open (depth > 0 at EOF).
+    """
+    depth = 0
+    i = 0
+    n = len(source)
+    while i < n:
+        c = source[i]
+        # Line comment — skip to end of line.
+        if c == "/" and i + 1 < n and source[i + 1] == "/":
+            i = source.find("\n", i)
+            if i == -1:
+                break
+            i += 1
+            continue
+        # Block comment — skip to closing */.
+        if c == "/" and i + 1 < n and source[i + 1] == "*":
+            i = source.find("*/", i + 2)
+            if i == -1:
+                break
+            i += 2
+            continue
+        # String literal.
+        if c == '"':
+            i += 1
+            while i < n and source[i] != '"':
+                if source[i] == "\\":
+                    i += 1  # skip escaped char
+                i += 1
+            i += 1  # past closing quote
+            continue
+        # Character literal.
+        if c == "'":
+            i += 1
+            while i < n and source[i] != "'":
+                if source[i] == "\\":
+                    i += 1
+                i += 1
+            i += 1
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth < 0:
+                return False
+        i += 1
+    return depth == 0
+
+
 def is_parseable(source: str) -> bool:
     tree = parse(source)
     return not tree.root_node.has_error

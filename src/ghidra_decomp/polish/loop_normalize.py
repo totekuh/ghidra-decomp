@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tree_sitter as ts
 
-from ._parser import apply_edits, node_text, parse
+from ._parser import apply_edits, braces_balanced, node_text, parse
 from .prelude import get_indent, line_byte_range, negate_condition
 
 
@@ -138,6 +138,9 @@ def _while_to_for(c_code: str) -> str:
             init_text = node_text(init_expr)
             update_text = node_text(update_expr)
             new_body = _body_without_last_stmt(loop_body, last_stmt, c_code)
+
+            if not braces_balanced(new_body):
+                continue
 
             indent = get_indent(child, c_code)
             for_stmt = (
@@ -284,6 +287,9 @@ def _while_true_break(c_code: str) -> str:
             for stmt in remaining_stmts:
                 stmt_indent = get_indent(stmt, c_code)
                 remaining_text += stmt_indent + node_text(stmt) + "\n"
+
+            if not braces_balanced(remaining_text):
+                continue
 
             new_while = f"{indent}while ({negated}) {{\n{remaining_text}{indent}}}"
             line_start = child.start_byte

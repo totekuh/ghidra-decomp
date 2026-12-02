@@ -1225,3 +1225,181 @@ def test_export_cpp_propagates_failure(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="export failed"):
         _export_cpp(program, tmp_path / "program.c")
+
+
+# --- _resolve_address_taken tests ---
+
+
+from ghidra_decomp.decompiler.extract.functions import _resolve_address_taken
+
+
+class _RefType:
+    def __init__(self, name):
+        self._name = name
+
+    def __str__(self):
+        return self._name
+
+    def isCall(self):
+        return self._name in ("UNCONDITIONAL_CALL", "COMPUTED_CALL")
+
+
+def _fake_ref(from_addr, to_addr, ref_type_str):
+    return SimpleNamespace(
+        getFromAddress=lambda: Address(from_addr),
+        getToAddress=lambda: Address(to_addr),
+        getReferenceType=lambda: _RefType(ref_type_str),
+    )
+
+
+def _address_taken_program(refs_to, *, functions=None, executable_addrs=None):
+    """Build a fake program for _resolve_address_taken tests.
+
+    refs_to: dict mapping target address string to list of fake refs
+    functions: dict mapping address string to fake function
+    executable_addrs: set of address strings in executable blocks
+    """
+    functions = functions or {}
+    executable_addrs = executable_addrs or set()
+
+    def get_refs_to(addr):
+        return list(refs_to.get(addr.toString(), []))
+
+    def get_function_containing(addr):
+        return functions.get(addr.toString())
+
+    block_cache = {}
+
+    def get_block(addr):
+        a = addr.toString()
+        if a not in block_cache:
+            block_cache[a] = SimpleNamespace(isExecute=lambda: a in executable_addrs)
+        return block_cache[a]
+
+    return SimpleNamespace(
+        getReferenceManager=lambda: SimpleNamespace(getReferencesTo=get_refs_to),
+        getFunctionManager=lambda: SimpleNamespace(
+            getFunctionAt=lambda addr: functions.get(addr.toString()),
+            getFunctionContaining=get_function_containing,
+        ),
+        getMemory=lambda: SimpleNamespace(getBlock=get_block),
+        getAddressFactory=lambda: SimpleNamespace(getAddress=lambda v: Address(v)),
+    )
+
+
+def test_address_taken_set_for_data_ref():
+    refs = {"00102000": [_fake_ref("001c5000", "00102000", "DATA")]}
+    program = _address_taken_program(refs)
+    record = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    records = [record]
+    record_by_address = {"00102000": record}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert record["address_taken"] is True
+
+
+def test_address_taken_false_when_no_data_refs():
+    refs = {"00102000": [_fake_ref("00101000", "00102000", "UNCONDITIONAL_CALL")]}
+    program = _address_taken_program(refs)
+    record = {"address": "00102000", "name": "helper", "calls": [], "called_by": []}
+    records = [record]
+    record_by_address = {"00102000": record}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert record["address_taken"] is False
+
+
+def test_address_taken_false_when_no_refs():
+    program = _address_taken_program({})
+    record = {"address": "00102000", "name": "isolated", "calls": [], "called_by": []}
+    records = [record]
+    record_by_address = {"00102000": record}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert record["address_taken"] is False
+
+
+def test_address_taken_adds_caller_from_function_body():
+    caller_func = SimpleNamespace(
+        getName=lambda: "register_blits",
+        getEntryPoint=lambda: Address("00101000"),
+    )
+    refs = {"00102000": [_fake_ref("00101050", "00102000", "DATA")]}
+    program = _address_taken_program(refs, functions={"00101050": caller_func})
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    caller = {
+        "address": "00101000",
+        "name": "register_blits",
+        "calls": [],
+        "called_by": [],
+    }
+    records = [target, caller]
+    record_by_address = {"00102000": target, "00101000": caller}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 1
+    assert target["called_by"][0]["name"] == "register_blits"
+    assert target["called_by"][0]["reference_type"] == "DATA_INDIRECT"
+    assert target["called_by"][0]["indirect"] is True
+    assert len(caller["calls"]) == 1
+    assert caller["calls"][0]["name"] == "blit_gray"
+
+
+def test_address_taken_hops_through_data_section():
+    table_reader = SimpleNamespace(
+        getName=lambda: "dispatch",
+        getEntryPoint=lambda: Address("00103000"),
+    )
+    refs = {
+        "00102000": [_fake_ref("001c5000", "00102000", "DATA")],
+        "001c5000": [_fake_ref("00103020", "001c5000", "DATA")],
+    }
+    program = _address_taken_program(
+        refs,
+        functions={"00103020": table_reader},
+        executable_addrs=set(),
+    )
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    dispatch = {"address": "00103000", "name": "dispatch", "calls": [], "called_by": []}
+    records = [target, dispatch]
+    record_by_address = {"00102000": target, "00103000": dispatch}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 1
+    assert target["called_by"][0]["name"] == "dispatch"
+
+
+def test_address_taken_deduplicates_existing_callers():
+    caller_func = SimpleNamespace(
+        getName=lambda: "register_blits",
+        getEntryPoint=lambda: Address("00101000"),
+    )
+    refs = {"00102000": [_fake_ref("00101050", "00102000", "DATA")]}
+    program = _address_taken_program(refs, functions={"00101050": caller_func})
+    target = {
+        "address": "00102000",
+        "name": "blit_gray",
+        "calls": [],
+        "called_by": [
+            {
+                "call_site": "00101050",
+                "address": "00101000",
+                "name": "register_blits",
+                "reference_type": "UNCONDITIONAL_CALL",
+            }
+        ],
+    }
+    records = [target]
+    record_by_address = {"00102000": target}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 1

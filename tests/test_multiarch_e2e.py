@@ -361,6 +361,7 @@ def test_architecture_calls_xrefs_and_callgraph(architecture_corpus):
         assert graph_record == {
             "name": function["name"],
             "address": address,
+            "address_taken": graph_record.get("address_taken", False),
             "calls": function["calls"],
             "called_by": function["called_by"],
         }
@@ -387,6 +388,18 @@ def test_architecture_calls_xrefs_and_callgraph(architecture_corpus):
             for call in source["calls"]
             if call["target_function_address"] == address
         }
+
+
+def test_callgraph_entries_carry_address_taken_as_bool(architecture_corpus):
+    _, output, *_ = architecture_corpus
+    callgraph = load_json(output, "callgraph.json")
+    for entry in callgraph.values():
+        assert "address_taken" in entry, (
+            f"callgraph entry {entry['name']} missing address_taken field"
+        )
+        assert isinstance(entry["address_taken"], bool), (
+            f"address_taken for {entry['name']} is {type(entry['address_taken'])}, expected bool"
+        )
 
 
 def test_architecture_exports_symbols_and_marker(architecture_corpus):

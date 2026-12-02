@@ -7,7 +7,7 @@ GHIDRA_INSTALL_DIR ?= /usr/share/ghidra
 install:
 	pipx uninstall ghidra-decomp || echo "Not installed, skipping uninstall"
 	pipx install --force .
-	pipx inject ghidra-decomp pytest
+	pipx inject ghidra-decomp pytest pytest-cov
 
 uninstall:
 	pipx uninstall ghidra-decomp
@@ -30,7 +30,7 @@ e2e:
 	GHIDRA_INSTALL_DIR=$(GHIDRA_INSTALL_DIR) $(VENV_PY) -m pytest tests/ -v --ignore=tests/test_polish.py
 
 help:
-	@echo "make install    pipx install --force . (+ pytest in venv)"
+	@echo "make install    pipx install --force . (+ pytest, pytest-cov in venv)"
 	@echo "make uninstall  pipx uninstall"
 	@echo "make test       ruff + mypy + unit tests (no Ghidra)"
 	@echo "make lint       ruff check + format check"

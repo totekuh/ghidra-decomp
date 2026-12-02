@@ -24,6 +24,7 @@ jobs:
       - run: pip install ruff
       - run: ruff check src/ tests/
       - run: ruff format --check src/ tests/
+      - run: pip install pip-audit && pip-audit
 
   typecheck:
     runs-on: ubuntu-latest

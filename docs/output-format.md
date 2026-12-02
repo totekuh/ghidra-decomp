@@ -54,7 +54,7 @@ are folded. One envelope per function:
 
 ```json
 {
-  "schema_version": 8,
+  "schema_version": 9,
   "function": "RTMPDeFragmentDataFrame",
   "entry": "00087514",
   "body_ranges": [{"start": "00087514", "end": "000878ff"}],
@@ -70,6 +70,9 @@ are folded. One envelope per function:
   an op's `output.vn` id reappears as some later op's `input.vn`. Signedness is
   **not** on the varnode — it is carried by the opcode (`INT_LESS` vs
   `INT_SLESS`, `INT_ZEXT` vs `INT_SEXT`), so the opcode is kept verbatim.
+  CALLOTHER ops that represent known memory writes (x86 SSE/AVX moves like
+  `movdqu`, `movdqa`, etc.) are resolved to STORE ops with two extra fields:
+  `"callother_resolved": true` and `"original_userop": "<name>"`.
 - **Varnode shape** — a non-constant varnode is `{"vn", "size", "space"}` with a
   within-function stable `vn` id (`v0`, `v1`, …); `space` is
   register/unique/stack/ram/const. A ram varnode also carries its `addr`. A

@@ -53,7 +53,7 @@ sha256() {
     $PYTHON -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$1"
 }
 
-build i386-none-elf elf_i386 pcode_x86_32
+build i386-none-elf elf_i386 pcode_x86_32 -msse2
 build armv7-none-eabi armelf pcode_armv7 -mfloat-abi=soft
 build aarch64-none-elf aarch64elf pcode_aarch64
 build mipsel-none-elf elf32ltsmip pcode_mipsel

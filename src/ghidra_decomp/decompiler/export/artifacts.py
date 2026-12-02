@@ -24,6 +24,7 @@ from ghidra_decomp.decompiler.extract.functions import (
     _extract_function_references,
     _extract_strings,
     _extract_symbols,
+    _resolve_address_taken,
 )
 from ghidra_decomp.decompiler.naming import _artifact_stem
 from ghidra_decomp.decompiler.worker import (
@@ -110,6 +111,7 @@ def write_function_artifacts(
                 pcode_payload,
                 alloc_entries,
                 w_info,
+                indirect_calls,
             ) = outcomes[addr]
             if alloc_entries:
                 all_alloc_entries.extend(alloc_entries)
@@ -140,6 +142,22 @@ def write_function_artifacts(
                 "pcode_sha256": sha256_file(pcode_path),
             }
         references, calls = _extract_function_references(program, func)
+        if indirect_calls:
+            existing_edges = {
+                (
+                    c["call_site"],
+                    c.get("target_function_address") or c["target_address"],
+                )
+                for c in calls
+            }
+            for ic in indirect_calls:
+                key = (
+                    ic["call_site"],
+                    ic.get("target_function_address") or ic["target_address"],
+                )
+                if key not in existing_edges:
+                    calls.append(ic)
+                    existing_edges.add(key)
         record = _extract_function_record(
             program, func, locals_=decompiled_locals or None
         )
@@ -186,6 +204,7 @@ def write_function_artifacts(
         record_by_address[addr] = record
 
     _backfill_callers(records, record_by_address)
+    _resolve_address_taken(program, records, record_by_address)
 
     for record in records:
         sidecar_path = (

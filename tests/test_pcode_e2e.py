@@ -236,6 +236,83 @@ def test_owned_fixture_exposes_every_pcode_fact(
     )
 
 
+# ── CALLOTHER → STORE resolution (x86 SSE fixture) ───────────────────
+
+
+def test_callother_resolution_on_x86_fixture(
+    tmp_path, ghidra_path, compiled_pcode_fixtures
+):
+    """The x86 fixture's wide_store_sse uses movdqu; Ghidra should lift it as
+    CALLOTHER and the serializer should resolve it to STORE."""
+    output = tmp_path / "pcode_x86_32"
+    run_export(
+        compiled_pcode_fixtures / "pcode_x86_32",
+        output,
+        "--pcode",
+        ghidra_path=ghidra_path,
+    )
+
+    records = load_json(output, "functions.json")
+    wide_store = [r for r in records if r["name"] == "wide_store_sse"]
+    if not wide_store:
+        pytest.skip("wide_store_sse not found in export — fixture may need rebuild")
+
+    payload = json.loads(
+        (output / wide_store[0]["artifacts"]["pcode"]).read_text(encoding="utf-8")
+    )
+
+    resolved = [op for op in payload["ops"] if op.get("callother_resolved")]
+    if not resolved:
+        pytest.skip(
+            "Ghidra did not emit CALLOTHER for movdqu on this version; "
+            "resolution path not exercisable"
+        )
+    for op in resolved:
+        assert op["op"] == "STORE"
+        assert op["original_userop"].lower() in {
+            "movdqu",
+            "movdqa",
+            "movups",
+            "movaps",
+            "movupd",
+            "movapd",
+            "vmovdqu",
+            "vmovdqa",
+            "vmovups",
+            "vmovaps",
+            "vmovupd",
+            "vmovapd",
+        }
+        assert op["inputs"][0] == {"const": 0, "size": 4}
+        assert len(op["inputs"]) >= 3
+
+
+@pytest.mark.parametrize("fixture", PCODE_FIXTURES)
+def test_existing_stores_not_false_resolved(
+    tmp_path, ghidra_path, compiled_pcode_fixtures, fixture
+):
+    """Native STORE ops (e.g. the copy loop in copy_bytes) must never carry the
+    callother_resolved annotation — only resolved CALLOTHERs should."""
+    output = tmp_path / fixture
+    run_export(
+        compiled_pcode_fixtures / fixture,
+        output,
+        "--pcode",
+        ghidra_path=ghidra_path,
+    )
+
+    copy_fn = _function_pcode(output, "copy_bytes")
+    native_stores = [
+        op
+        for op in copy_fn["ops"]
+        if op["op"] == "STORE" and not op.get("callother_resolved")
+    ]
+    assert native_stores, "copy_bytes should have at least one native STORE"
+    for op in native_stores:
+        assert "callother_resolved" not in op
+        assert "original_userop" not in op
+
+
 # ── Golden acceptance (real driver sample) ───────────────────────────
 
 

@@ -83,6 +83,7 @@ def test_a_decompiled_function_reports_success_and_its_c():
         None,
         None,
         None,
+        [],
     )
 
 
@@ -215,6 +216,7 @@ def test_every_function_is_decompiled_exactly_once(fake_ghidra):
         _pcode,
         _alloc,
         _wrapper,
+        _indirect,
     ) in results.items():
         assert status == STATUS_SUCCESS
         assert c_code == f"/* {address} */"
@@ -245,6 +247,7 @@ def test_results_do_not_depend_on_worker_count(fake_ghidra, workers):
             None,
             None,
             None,
+            [],
         )
         for func in functions
     }

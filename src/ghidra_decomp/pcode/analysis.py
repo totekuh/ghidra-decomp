@@ -499,6 +499,8 @@ _CALLOTHER_WRITE_OPS = frozenset(
         "vmovaps",
         "vmovupd",
         "vmovapd",
+        "builtin_strncpy",
+        "builtin_memcpy",
     }
 )
 
@@ -541,11 +543,18 @@ def _resolve_callother_stores(ops: list[dict[str, Any]], program) -> None:
         op_dict["op"] = "STORE"
         op_dict["callother_resolved"] = True
         op_dict["original_userop"] = userop_name
-        op_dict["inputs"] = [
-            {"const": 0, "size": userop_input["size"]},
-            inputs[1],
-            inputs[2],
-        ]
+        if len(inputs) >= 4 and "const" in inputs[3]:
+            op_dict["inputs"] = [
+                {"const": 0, "size": userop_input["size"]},
+                inputs[1],
+                {"const": 0, "size": inputs[3]["const"]},
+            ]
+        else:
+            op_dict["inputs"] = [
+                {"const": 0, "size": userop_input["size"]},
+                inputs[1],
+                inputs[2],
+            ]
 
 
 def _arch(program) -> str | None:

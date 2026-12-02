@@ -1293,9 +1293,7 @@ def test_callother_userop_name_raises_skipped():
 def test_callother_builtin_strncpy_resolved_with_explicit_length():
     dest = FakeVarnode(0x200, size=8)
     src = FakeVarnode(0x300, size=8)
-    callother = FakeOp(
-        "CALLOTHER", None, [const(0x10000004), dest, src, const(16)]
-    )
+    callother = FakeOp("CALLOTHER", None, [const(0x10000004), dest, src, const(16)])
 
     payload = serialize_high_function(
         fake_high_function([callother]),
@@ -1316,9 +1314,7 @@ def test_callother_builtin_strncpy_resolved_with_explicit_length():
 def test_callother_builtin_memcpy_resolved_with_explicit_length():
     dest = FakeVarnode(0x200, size=8)
     src = FakeVarnode(0x300, size=8)
-    callother = FakeOp(
-        "CALLOTHER", None, [const(0x10000004), dest, src, const(32)]
-    )
+    callother = FakeOp("CALLOTHER", None, [const(0x10000004), dest, src, const(32)])
 
     payload = serialize_high_function(
         fake_high_function([callother]),

@@ -157,7 +157,7 @@ def _find_table_region(
             data_addr = data.getAddress()
             if data_addr is not None and int(data_addr.getOffset()) != slot_int:
                 base_addr = data_addr
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110
         pass
 
     # Layer 2: symbol containment
@@ -180,7 +180,7 @@ def _find_table_region(
                 if sym is not None:
                     base_addr = cand_addr
                     break
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110
                 pass
             candidate -= pointer_size
 

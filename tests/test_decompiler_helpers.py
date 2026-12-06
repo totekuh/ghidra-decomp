@@ -1470,10 +1470,8 @@ def _three_layer_program(
         )
 
     def get_data_containing(addr):
-        a = addr.toString()
-        for slot_addr, (base_hex, length) in data_containing.items():
+        for base_hex, length in data_containing.values():
             base_int = int(base_hex, 16)
-            slot_int = int(slot_addr, 16)
             addr_int = addr.getOffset()
             if base_int <= addr_int < base_int + length:
                 return SimpleNamespace(

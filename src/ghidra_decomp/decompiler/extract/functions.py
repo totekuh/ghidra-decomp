@@ -108,6 +108,129 @@ def _extract_unowned_references(program, owned_references: list[dict]) -> list[d
 
 
 _ADDRESS_TAKEN_REF_TYPES = frozenset({"DATA", "INDIRECTION"})
+_MAX_TABLE_SCAN = 512
+
+
+def _read_pointer(mem, addr, size: int) -> int | None:
+    """Read ``size`` bytes as an unsigned int, respecting endianness."""
+    if size <= 0 or size > 8:
+        return None
+    try:
+        raw = bytearray(size)
+        for i in range(size):
+            raw[i] = mem.getByte(addr.add(i)) & 0xFF
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        big_endian = bool(mem.isBigEndian())
+    except Exception:  # noqa: BLE001
+        big_endian = True
+    order = raw if big_endian else bytes(reversed(raw))
+    value = 0
+    for byte in order:
+        value = (value << 8) | (byte & 0xFF)
+    return value
+
+
+def _find_table_region(
+    slot_addr,
+    memory,
+    fm,
+    ref_manager,
+    addr_factory,
+    pointer_size: int,
+    seen_table_bases: set,
+) -> list:
+    """Find code xrefs to table base when individual slot has no xrefs.
+
+    Scans backward from *slot_addr* through contiguous function pointers to
+    locate the table base, then returns code references to that base.
+    """
+    try:
+        slot_int = int(slot_addr.getOffset())
+    except Exception:  # noqa: BLE001
+        return []
+    block = memory.getBlock(slot_addr)
+    if block is None:
+        return []
+    try:
+        block_start = int(block.getStart().getOffset())
+    except Exception:  # noqa: BLE001
+        return []
+    base_int = slot_int
+    for _ in range(_MAX_TABLE_SCAN):
+        candidate = base_int - pointer_size
+        if candidate < block_start:
+            break
+        try:
+            cand_addr = addr_factory.getAddress(f"{candidate:x}")
+        except Exception:  # noqa: BLE001
+            break
+        value = _read_pointer(memory, cand_addr, pointer_size)
+        if value is None or value == 0:
+            break
+        try:
+            target_addr = addr_factory.getAddress(f"{value:x}")
+        except Exception:  # noqa: BLE001
+            break
+        if fm.getFunctionAt(target_addr) is None:
+            break
+        base_int = candidate
+
+    if base_int == slot_int:
+        return []
+
+    if base_int in seen_table_bases:
+        try:
+            base_addr = addr_factory.getAddress(f"{base_int:x}")
+        except Exception:  # noqa: BLE001
+            return []
+        results = []
+        for ref in ref_manager.getReferencesTo(base_addr):
+            ref_block = memory.getBlock(ref.getFromAddress())
+            if ref_block is not None and ref_block.isExecute():
+                results.append(ref)
+        return results
+
+    seen_table_bases.add(base_int)
+
+    count = 0
+    scan_int = base_int
+    try:
+        block_end = int(block.getEnd().getOffset())
+    except Exception:  # noqa: BLE001
+        return []
+    while scan_int <= block_end and count < _MAX_TABLE_SCAN:
+        try:
+            scan_addr = addr_factory.getAddress(f"{scan_int:x}")
+        except Exception:  # noqa: BLE001
+            break
+        value = _read_pointer(memory, scan_addr, pointer_size)
+        if value is None or value == 0:
+            break
+        try:
+            target_addr = addr_factory.getAddress(f"{value:x}")
+        except Exception:  # noqa: BLE001
+            break
+        if fm.getFunctionAt(target_addr) is None:
+            break
+        count += 1
+        scan_int += pointer_size
+
+    if count < 2:
+        return []
+
+    try:
+        base_addr = addr_factory.getAddress(f"{base_int:x}")
+    except Exception:  # noqa: BLE001
+        return []
+
+    results = []
+    for ref in ref_manager.getReferencesTo(base_addr):
+        ref_block = memory.getBlock(ref.getFromAddress())
+        if ref_block is not None and ref_block.isExecute():
+            results.append(ref)
+    return results
 
 
 def _resolve_address_taken(
@@ -123,6 +246,11 @@ def _resolve_address_taken(
     fm = program.getFunctionManager()
     memory = program.getMemory()
     addr_factory = program.getAddressFactory()
+    try:
+        pointer_size = addr_factory.getDefaultAddressSpace().getSize() // 8
+    except Exception:  # noqa: BLE001
+        pointer_size = 8
+    seen_table_bases: set[int] = set()
 
     for record in records:
         address_taken = False
@@ -154,9 +282,11 @@ def _resolve_address_taken(
 
             block = memory.getBlock(from_addr) if memory is not None else None
             if block is not None and not block.isExecute():
+                hop_found = False
                 for hop_ref in ref_manager.getReferencesTo(from_addr):
                     hop_caller = fm.getFunctionContaining(hop_ref.getFromAddress())
                     if hop_caller is not None:
+                        hop_found = True
                         _add_indirect_caller(
                             record,
                             record_by_address,
@@ -164,6 +294,28 @@ def _resolve_address_taken(
                             hop_ref.getFromAddress(),
                             existing_callers,
                         )
+
+                if not hop_found:
+                    for hop_ref in _find_table_region(
+                        from_addr,
+                        memory,
+                        fm,
+                        ref_manager,
+                        addr_factory,
+                        pointer_size,
+                        seen_table_bases,
+                    ):
+                        hop_caller = fm.getFunctionContaining(
+                            hop_ref.getFromAddress()
+                        )
+                        if hop_caller is not None:
+                            _add_indirect_caller(
+                                record,
+                                record_by_address,
+                                hop_caller,
+                                hop_ref.getFromAddress(),
+                                existing_callers,
+                            )
 
         record["address_taken"] = address_taken
 

@@ -687,6 +687,149 @@ def test_table_scan_handles_direct_ptrsub_pattern():
     assert edges[0]["target_name"] == "handler"
 
 
+def test_table_scan_skips_single_null():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401000"),
+    )
+    func_b = SimpleNamespace(
+        getName=lambda: "op_sub",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401010"),
+    )
+    table_data = {
+        "402000": (0x00401000, 8),
+        "402008": (0, 8),
+        "402010": (0x00401010, 8),
+        "402018": (0, 8),
+        "402020": (0, 8),
+        "402028": (0, 8),
+    }
+    prog = _table_scan_program(
+        functions={
+            "00401000": func_a, "401000": func_a,
+            "00401010": func_b, "401010": func_b,
+        },
+        table_data=table_data,
+    )
+    ops = _build_table_callind(0x402000, stride=8)
+
+    edges = _resolve_indirect_calls(ops, prog)
+
+    names = {e["target_name"] for e in edges}
+    assert names == {"op_add", "op_sub"}
+
+
+def test_table_scan_skips_non_function_within_tolerance():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401000"),
+    )
+    func_b = SimpleNamespace(
+        getName=lambda: "op_sub",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401010"),
+    )
+    table_data = {
+        "402000": (0x00401000, 8),
+        "402008": (0xDEADBEEF, 8),
+        "402010": (0x00401010, 8),
+        "402018": (0, 8),
+        "402020": (0, 8),
+        "402028": (0, 8),
+    }
+    prog = _table_scan_program(
+        functions={
+            "00401000": func_a, "401000": func_a,
+            "00401010": func_b, "401010": func_b,
+        },
+        table_data=table_data,
+    )
+    ops = _build_table_callind(0x402000, stride=8)
+
+    edges = _resolve_indirect_calls(ops, prog)
+
+    names = {e["target_name"] for e in edges}
+    assert names == {"op_add", "op_sub"}
+
+
+def test_table_scan_stops_after_exceeding_gap():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401000"),
+    )
+    func_b = SimpleNamespace(
+        getName=lambda: "op_sub",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401010"),
+    )
+    table_data = {
+        "402000": (0x00401000, 8),
+        "402008": (0, 8),
+        "402010": (0, 8),
+        "402018": (0, 8),
+        "402020": (0x00401010, 8),
+        "402028": (0, 8),
+    }
+    prog = _table_scan_program(
+        functions={
+            "00401000": func_a, "401000": func_a,
+            "00401010": func_b, "401010": func_b,
+        },
+        table_data=table_data,
+    )
+    ops = _build_table_callind(0x402000, stride=8)
+
+    edges = _resolve_indirect_calls(ops, prog)
+
+    assert len(edges) == 1
+    assert edges[0]["target_name"] == "op_add"
+
+
+def test_table_scan_resets_gap_on_valid():
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401000"),
+    )
+    func_b = SimpleNamespace(
+        getName=lambda: "op_sub",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401010"),
+    )
+    func_c = SimpleNamespace(
+        getName=lambda: "op_mul",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401020"),
+    )
+    table_data = {
+        "402000": (0x00401000, 8),
+        "402008": (0, 8),
+        "402010": (0x00401010, 8),
+        "402018": (0, 8),
+        "402020": (0x00401020, 8),
+        "402028": (0, 8),
+        "402030": (0, 8),
+        "402038": (0, 8),
+    }
+    prog = _table_scan_program(
+        functions={
+            "00401000": func_a, "401000": func_a,
+            "00401010": func_b, "401010": func_b,
+            "00401020": func_c, "401020": func_c,
+        },
+        table_data=table_data,
+    )
+    ops = _build_table_callind(0x402000, stride=8)
+
+    edges = _resolve_indirect_calls(ops, prog)
+
+    names = {e["target_name"] for e in edges}
+    assert names == {"op_add", "op_sub", "op_mul"}
+
+
 def test_blocks_expose_cfg_and_detect_back_edges():
     op0 = FakeOp(
         "INT_ADD", FakeVarnode(0x300), [FakeVarnode(0x100), const(1)], addr="0001"

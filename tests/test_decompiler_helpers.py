@@ -44,12 +44,22 @@ from ghidra_decomp.decompiler import (
 class Address:
     def __init__(self, value):
         self.value = value
+        try:
+            self._int = int(value, 16)
+        except (ValueError, TypeError):
+            self._int = 0
 
     def toString(self):
         return self.value
 
     def __str__(self):
         return self.value
+
+    def getOffset(self):
+        return self._int
+
+    def add(self, offset):
+        return Address(f"{self._int + offset:08x}")
 
 
 def test_artifact_stem_is_bounded_ascii_portable_and_collision_resistant():
@@ -1403,3 +1413,240 @@ def test_address_taken_deduplicates_existing_callers():
 
     assert target["address_taken"] is True
     assert len(target["called_by"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# Table-region fallback tests for _resolve_address_taken
+# ---------------------------------------------------------------------------
+
+
+def _address_taken_program_with_memory(
+    refs_to,
+    *,
+    functions=None,
+    executable_addrs=None,
+    memory_bytes=None,
+    block_ranges=None,
+    pointer_size=8,
+):
+    """Extended fake program supporting memory reads for table-region fallback.
+
+    memory_bytes: dict mapping int offset to int byte value
+    block_ranges: list of (start_int, end_int, executable_bool) tuples
+    """
+    functions = functions or {}
+    executable_addrs = executable_addrs or set()
+    memory_bytes = memory_bytes or {}
+    block_ranges = block_ranges or []
+
+    def get_refs_to(addr):
+        return list(refs_to.get(addr.toString(), []))
+
+    def get_function_containing(addr):
+        return functions.get(addr.toString())
+
+    def get_function_at(addr):
+        return functions.get(addr.toString())
+
+    def get_block(addr):
+        addr_int = addr.getOffset()
+        for start, end, executable in block_ranges:
+            if start <= addr_int <= end:
+                return SimpleNamespace(
+                    isExecute=lambda e=executable: e,
+                    getStart=lambda s=start: Address(f"{s:08x}"),
+                    getEnd=lambda e=end: Address(f"{e:08x}"),
+                )
+        a = addr.toString()
+        if a in executable_addrs:
+            return SimpleNamespace(
+                isExecute=lambda: True,
+                getStart=lambda: addr,
+                getEnd=lambda: addr,
+            )
+        return SimpleNamespace(
+            isExecute=lambda: False,
+            getStart=lambda: Address("00000000"),
+            getEnd=lambda: Address("ffffffff"),
+        )
+
+    def get_byte(addr):
+        offset = addr.getOffset()
+        if offset in memory_bytes:
+            return memory_bytes[offset]
+        return 0
+
+    def get_address(value):
+        return Address(value)
+
+    return SimpleNamespace(
+        getReferenceManager=lambda: SimpleNamespace(getReferencesTo=get_refs_to),
+        getFunctionManager=lambda: SimpleNamespace(
+            getFunctionAt=get_function_at,
+            getFunctionContaining=get_function_containing,
+        ),
+        getMemory=lambda: SimpleNamespace(
+            getBlock=get_block,
+            getByte=get_byte,
+            isBigEndian=lambda: False,
+        ),
+        getAddressFactory=lambda: SimpleNamespace(
+            getAddress=get_address,
+            getDefaultAddressSpace=lambda: SimpleNamespace(
+                getSize=lambda: pointer_size * 8,
+            ),
+        ),
+    )
+
+
+def _write_pointer_at(base_offset, value, size=8):
+    """Return memory_bytes entries for a little-endian pointer at base_offset."""
+    result = {}
+    for i in range(size):
+        result[base_offset + i] = (value >> (i * 8)) & 0xFF
+    return result
+
+
+def test_address_taken_table_region_fallback():
+    """When hop-2 finds no xrefs to slot, fallback scans table region."""
+    dispatch_func = SimpleNamespace(
+        getName=lambda: "dispatch",
+        getEntryPoint=lambda: Address("00103000"),
+    )
+    blit_gray = SimpleNamespace(
+        getName=lambda: "blit_gray",
+        getEntryPoint=lambda: Address("00102000"),
+    )
+    blit_rgb = SimpleNamespace(
+        getName=lambda: "blit_rgb",
+        getEntryPoint=lambda: Address("00102100"),
+    )
+    refs = {
+        "00102000": [_fake_ref("001c5008", "00102000", "DATA")],
+        "001c5000": [_fake_ref("00103020", "001c5000", "DATA")],
+        "1c5000": [_fake_ref("00103020", "1c5000", "DATA")],
+    }
+    mem = {}
+    mem.update(_write_pointer_at(0x1C5000, 0x00102100))
+    mem.update(_write_pointer_at(0x1C5008, 0x00102000))
+    mem.update(_write_pointer_at(0x1C5010, 0))
+
+    program = _address_taken_program_with_memory(
+        refs,
+        functions={
+            "00103020": dispatch_func,
+            "00102000": blit_gray, "102000": blit_gray,
+            "00102100": blit_rgb, "102100": blit_rgb,
+        },
+        block_ranges=[
+            (0x00100000, 0x00104000, True),
+            (0x001C0000, 0x001D0000, False),
+        ],
+        memory_bytes=mem,
+    )
+
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
+    records = [target, dispatch_rec]
+    record_by_address = {"00102000": target, "00103000": dispatch_rec}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 1
+    assert target["called_by"][0]["name"] == "dispatch"
+    assert target["called_by"][0]["reference_type"] == "DATA_INDIRECT"
+    assert target["called_by"][0]["indirect"] is True
+
+
+def test_address_taken_table_region_no_base_xrefs():
+    """When table base also has no xrefs, fallback produces no callers."""
+    blit_func = SimpleNamespace(
+        getName=lambda: "blit_gray",
+        getEntryPoint=lambda: Address("00102000"),
+    )
+    refs = {
+        "00102000": [_fake_ref("001c5008", "00102000", "DATA")],
+    }
+    mem = {}
+    mem.update(_write_pointer_at(0x1C5000, 0x00102000))
+    mem.update(_write_pointer_at(0x1C5008, 0x00102000))
+    mem.update(_write_pointer_at(0x1C5010, 0))
+
+    program = _address_taken_program_with_memory(
+        refs,
+        functions={"00102000": blit_func},
+        block_ranges=[
+            (0x00100000, 0x00104000, True),
+            (0x001C0000, 0x001D0000, False),
+        ],
+        memory_bytes=mem,
+    )
+
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    records = [target]
+    record_by_address = {"00102000": target}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 0
+
+
+def test_address_taken_table_region_minimum_size():
+    """Single-entry table should not trigger fallback (not reliably a table).
+
+    Slot at 001c5010 has no hop-2 xrefs and no entries before it in the table
+    (001c5008 contains zero). The backward scan sees only one valid function
+    pointer — the slot itself — so the region is too small.
+    """
+    dispatch_func = SimpleNamespace(
+        getName=lambda: "dispatch",
+        getEntryPoint=lambda: Address("00103000"),
+    )
+    blit_func = SimpleNamespace(
+        getName=lambda: "blit_gray",
+        getEntryPoint=lambda: Address("00102000"),
+    )
+    refs = {
+        "00102000": [_fake_ref("001c5010", "00102000", "DATA")],
+        "001c5008": [_fake_ref("00103020", "001c5008", "DATA")],
+        "1c5008": [_fake_ref("00103020", "1c5008", "DATA")],
+    }
+    mem = {}
+    mem.update(_write_pointer_at(0x1C5008, 0))
+    mem.update(_write_pointer_at(0x1C5010, 0x00102000))
+    mem.update(_write_pointer_at(0x1C5018, 0))
+
+    program = _address_taken_program_with_memory(
+        refs,
+        functions={
+            "00103020": dispatch_func,
+            "00102000": blit_func, "102000": blit_func,
+        },
+        block_ranges=[
+            (0x00100000, 0x00104000, True),
+            (0x001C0000, 0x001D0000, False),
+        ],
+        memory_bytes=mem,
+    )
+
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
+    records = [target, dispatch_rec]
+    record_by_address = {"00102000": target, "00103000": dispatch_rec}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 0

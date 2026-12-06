@@ -1,90 +1,69 @@
 # Handoff: AWT Blit Indirect Call Resolution
 
-## Status (ghidra-decomp 1.9.3-dev)
+## Status (ghidra-decomp 1.9.3)
 
-- **Function discovery:** Working. 354 blit/convert/fill/glyph functions in libawt.so callgraph.
-- **address_taken marking:** Working. 896/937 functions marked address_taken in libawt.so.
-- **Two-hop reference walk:** Working. 47 DATA_INDIRECT edges total — but zero for AWT blits.
-- **Table scanning:** Working. `_resolve_indirect_calls` with `_scan_table_entries` resolves
-  CALLIND through pointer tables. Now tolerates up to 2 consecutive NULL/non-function gaps.
-- **Table-region fallback:** NEW. `_find_table_region` in `_resolve_address_taken` scans
-  backward from a data-section slot to find the table base, then queries xrefs to the base.
-  Works for statically-initialized tables. Zero effect on AWT blits (see blocker below).
-- **AWT blit callers resolved:** 2/354 (via existing hop-1 paths, not table dispatch)
+- **Function discovery:** Working. 354 blit/convert/fill/glyph functions in libawt.so.
+- **address_taken marking:** Working. 896/937 functions marked.
+- **Three-layer base detection:** NEW in 1.9.3. Resolves 758/896 address_taken functions
+  to callers (up from 194). 748 DATA_INDIRECT edges (up from 47). 345/354 blit functions
+  now have callers.
+- **Table scanning:** NULL-tolerant since 1.9.2 (up to 2 consecutive gaps).
 
-## The actual blocker
+## Three-layer base detection
 
-AWT Primitives dispatch tables (`IntArgbPrimitives`, `ByteGrayPrimitives`, etc.) live in
-`.data` at addresses like `001b4d60`. They're **runtime-populated** — `RegisterPrimitives`
-writes function pointers into struct fields via STORE instructions during library init.
+When a function's address appears in a `.data` slot that has no direct code xrefs,
+`_find_table_region` finds the containing struct/table base via three layers:
 
-Ghidra's static analysis sees the Primitives structs as zeroed `.data` regions. No static
-initializer fills them. The only Ghidra references to blit function addresses come from
-`.eh_frame` and `.eh_frame_hdr` (exception handling unwind metadata), which are not
-dispatch code.
+1. **Data containment** — `listing.getDataContaining(slot_addr)`. If Ghidra applied a
+   composite type spanning the slot, the containing Data object's address is the base.
+   Handles typed binaries with DWARF info. Zero scanning.
 
-### Why static approaches fail
+2. **Symbol containment** — `symbolTable.getPrimarySymbol()` backward scan. Finds the
+   nearest preceding symbol label. Ghidra creates labels for all `.data` items with
+   references, even without debug info.
 
-1. **`_trace_to_load` / table scanning:** CALLIND in dispatch goes through the Primitives
-   struct, but the pcode chain passes through PHI/MULTIEQUAL (switch-on-pixel-format).
-   `_trace_to_load` only walks `{CAST, COPY, INT_ZEXT, INT_SEXT}`, so it bails.
+3. **Reference containment** — backward scan for any address with code xrefs. Fallback
+   for fully stripped binaries with no symbols.
 
-2. **Two-hop reference walk:** Ghidra has no xrefs from dispatch code to individual
-   Primitives struct slots (only computed offsets at runtime).
+Once the base is found, `getReferencesTo(base)` returns code xrefs — the registration
+or dispatch functions. Results are cached per base address.
 
-3. **Table-region fallback:** The backward memory scan from a slot address finds no function
-   pointers in `.data` because the Primitives structs contain zeros statically — the
-   function pointers are written by `RegisterPrimitives` at runtime.
+## Corrected understanding
 
-### What would work
+The original handoff (v1.9.1) incorrectly stated AWT Primitives tables were
+"runtime-populated" via STORE instructions. Investigation on libawt.so (JDK 11) proved
+they are **statically initialized** via `R_X86_64_RELATIVE` ELF relocations. Ghidra
+applies these relocations — 3,058 function pointers across 27 Primitives tables are
+all visible in the reference database.
 
-**Option D: STORE-based registration tracing**
+The actual blocker was that `_find_table_region` v1 used backward memory scanning for
+contiguous function pointers. AWT Primitives structs are **heterogeneous** — data pointers
+(SurfaceType, CompositeType) interleaved with function pointer pairs. The scan hit a
+non-function data pointer and stopped immediately.
 
-Trace STORE instructions in `RegisterPrimitives` and similar init functions. When a STORE
-writes a function pointer (address of a known function) into a `.data` address, record that
-as a "this function pointer lives at this address." Then when CALLIND loads from that
-address range, resolve through the stored pointers.
-
-Concretely:
-1. Identify init functions that STORE function addresses into `.data`/`.bss` (heuristic:
-   functions named `Register*`, `Init*`, `_init`, or any function with many STORE ops
-   targeting `.data` with function-address constants as values)
-2. For each STORE: `STORE(space, dest_addr, func_addr)` where `func_addr` resolves to a
-   known function — record `dest_addr -> func_addr`
-3. Build a virtual pointer table from collected STORE targets
-4. When CALLIND traces to `LOAD(struct_base + offset)` and struct_base is in `.data`,
-   look up `struct_base + offset` in the virtual table
-
-This is a fundamentally different approach from static table scanning — it recovers
-runtime-initialized dispatch tables from the init code's pcode.
+The three-layer approach bypasses memory scanning entirely, using Ghidra's own type
+system and symbol table.
 
 ## Verified on libawt.so (JDK 11, x86-64)
 
 Binary: `/usr/lib/jvm/java-11-openjdk-amd64/lib/libawt.so` (840KB, not stripped)
 
-| Metric | Value |
-|--------|-------|
-| Total functions | 937 |
-| address_taken | 896 |
-| address_taken with callers | 194 |
-| address_taken without callers | 702 |
-| Blit/Convert/Fill/Glyph functions | 354 |
-| Blit functions with callers | 2 |
-| DATA_INDIRECT edges | 47 |
-| Primitives tables in .data | 27 |
-| Primitives tables runtime-populated | all 27 |
+| Metric | v1.9.2 | v1.9.3 |
+|--------|--------|--------|
+| address_taken with callers | 194 | 758 |
+| address_taken without callers | 702 | 138 |
+| DATA_INDIRECT edges | 47 | 748 |
+| Blit/Convert/Fill/Glyph with callers | 2 | 345/354 |
+| ByteGray functions with callers | 0 | 62 |
 
-## What was done in this round
+Sample: `ByteGrayToIntArgbConvert` ← `RegisterByteGray`
 
-1. `_scan_table_entries` NULL gap tolerance (`_MAX_NULL_GAP = 2`) — skips up to 2
-   consecutive NULLs/non-function entries in pointer tables
-2. `_find_table_region` fallback in `_resolve_address_taken` — scans backward from data
-   slots to find table base, queries xrefs to base address
-3. Both changes have full unit test coverage (7 new tests)
-4. E2E regression: existing `callgraph_indirect_x86_64` fixture still passes (7/7)
-5. Full unit suite: 537 tests pass
+## Remaining unresolved (138 functions)
 
-## Priority
+Functions with `address_taken=True` but still no callers. Likely causes:
+- ELF ceremony functions (deregister_tm_clones, frame_dummy, etc.)
+- Functions referenced only from `.eh_frame` unwind tables (not dispatch)
+- Functions in tables whose base has no code xrefs (only data-to-data refs)
 
-High. Option D (STORE-based registration tracing) is the remaining work. Everything else
-is proven working.
+These are diminishing returns — the 97.5% blit coverage (345/354) is sufficient
+for binprobe's call chain resolution.

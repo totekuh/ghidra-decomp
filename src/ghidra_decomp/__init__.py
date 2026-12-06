@@ -1,3 +1,3 @@
 """Bulk-decompile binaries via Ghidra into a browsable source tree."""
 
-__version__ = "1.9.2"
+__version__ = "1.9.3"

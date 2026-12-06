@@ -27,7 +27,7 @@ def _trace_backward(varnode):
         try:
             key = _varnode_key(current)
         except Exception:
-            logger.debug("failed to key varnode in backward trace", exc_info=True)
+            logger.warning("failed to key varnode in backward trace", exc_info=True)
             return current
         if key in seen:
             return current
@@ -60,7 +60,7 @@ def _collect_param_varnodes(ops_raw: list) -> list[tuple]:
             try:
                 key = _varnode_key(inp)
             except Exception:
-                logger.debug(
+                logger.warning(
                     "failed to key input varnode for param collection", exc_info=True
                 )
                 continue
@@ -77,7 +77,7 @@ def _param_index_of(varnode, params: list[tuple]) -> int | None:
     try:
         key = _varnode_key(varnode)
     except Exception:
-        logger.debug("failed to key varnode for param index lookup", exc_info=True)
+        logger.warning("failed to key varnode for param index lookup", exc_info=True)
         return None
     for i, p in enumerate(params):
         if p == key:
@@ -105,7 +105,7 @@ def _alloc_reaches_return_register(entry: dict[str, Any], ops_raw: list) -> bool
             if op.getSeqnum().getTime() <= call_seq:
                 continue
         except Exception:
-            logger.debug(
+            logger.warning(
                 "failed to get op seqnum in return register check", exc_info=True
             )
             continue
@@ -119,7 +119,7 @@ def _alloc_reaches_return_register(entry: dict[str, Any], ops_raw: list) -> bool
             inp_key = _varnode_key(inputs[0])
             cur_key = _varnode_key(current)
         except Exception:
-            logger.debug(
+            logger.warning(
                 "failed to key varnodes in return register check", exc_info=True
             )
             continue
@@ -129,7 +129,7 @@ def _alloc_reaches_return_register(entry: dict[str, Any], ops_raw: list) -> bool
                 try:
                     seen.add(_varnode_key(out))
                 except Exception:
-                    logger.debug(
+                    logger.warning(
                         "failed to key output varnode in return register check",
                         exc_info=True,
                     )
@@ -146,7 +146,7 @@ def _find_alloc_call_op(ops_raw: list, call_seq: int):
             if op.getSeqnum().getTime() == call_seq:
                 return op
         except Exception:
-            logger.debug("failed to get op seqnum in call op search", exc_info=True)
+            logger.warning("failed to get op seqnum in call op search", exc_info=True)
     return None
 
 

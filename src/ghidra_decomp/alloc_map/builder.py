@@ -85,7 +85,7 @@ def build_alloc_entries(
         try:
             call_seq = op.getSeqnum().getTime()
         except Exception:
-            logger.debug("failed to get alloc call seqnum", exc_info=True)
+            logger.warning("failed to get alloc call seqnum", exc_info=True)
 
         # For heuristic-matched callees, stash serialized args so the
         # wrapper post-pass can resolve the size without live Ghidra objects.

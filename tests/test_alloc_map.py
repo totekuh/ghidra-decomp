@@ -1381,3 +1381,110 @@ def test_resolve_wrapper_cycle_safe():
     resolve_wrappers([entry], wrapper_db, DEFAULT_ALLOCATORS)
     assert entry["unwrapped_via"] is None
     assert entry["size"] is None
+
+
+# ── warning-on-degraded-data tests ──────────────────────────────────────
+
+import logging
+
+
+def test_null_seqnum_on_alloc_call_logs_warning(caplog):
+    """A CALL op with broken getSeqnum() still produces an entry with call_seq=-1."""
+    target = _callee_addr()
+    output = FakeVarnode(0x200)
+    call = FakeOp("CALL", output, [target, const(64)])
+
+    # Build namer first (needs working getSeqnum), then break it
+    hf = fake_high_function([call])
+    func = fake_func(name="test_func")
+    program = _program_with_function("malloc", "00406230")
+    namer = VarnodeNamer()
+    for op in [call]:
+        out = op.getOutput()
+        if out is not None and not out.isConstant():
+            namer.id_for(out)
+        for inp in op.getInputs():
+            if inp is not None and not inp.isConstant():
+                namer.id_for(inp)
+
+    # Return None — _varnode_key handles None gracefully (def_time=-1),
+    # but builder's op.getSeqnum().getTime() will AttributeError on None.getTime()
+    call.getSeqnum = lambda: None
+
+    with caplog.at_level(logging.WARNING, logger="ghidra_decomp.alloc_map.builder"):
+        entries = build_alloc_entries(
+            hf, func, program, namer, DEFAULT_ALLOCATORS, [call]
+        )
+
+    assert len(entries) == 1
+    assert entries[0]["call_seq"] == -1
+    assert any(
+        "seqnum" in r.message and r.levelno >= logging.WARNING for r in caplog.records
+    )
+
+
+def test_broken_callee_address_logs_warning(caplog):
+    """A CALL target whose getAddress() raises still returns (None, None)."""
+    target = FakeVarnode(0x100, size=4, space="ram", addr="00406230")
+    target.getAddress = lambda: (_ for _ in ()).throw(AttributeError("java null"))
+    output = FakeVarnode(0x200)
+    call = FakeOp("CALL", output, [target, const(64)])
+
+    from ghidra_decomp.alloc_map.tracing import _resolve_callee
+
+    with caplog.at_level(logging.WARNING, logger="ghidra_decomp.alloc_map.tracing"):
+        name, addr = _resolve_callee(call, None, None)
+
+    assert name is None
+    assert addr is None
+    assert any(
+        "callee" in r.message and r.levelno >= logging.WARNING for r in caplog.records
+    )
+
+
+def test_broken_ptradd_base_type_logs_warning(caplog):
+    """A STORE via PTRADD with broken getHigh() still produces a field store."""
+    target = _callee_addr()
+    alloc_output = FakeVarnode(0x200)
+    call = FakeOp("CALL", alloc_output, [target, const(64)])
+
+    # Route alloc output through PTRADD as base pointer so _follow_output traces it
+    alloc_output.getHigh = lambda: (_ for _ in ()).throw(AttributeError("null high"))
+    index_vn = const(8)
+    elem_size_vn = const(1)
+    ptradd_out = FakeVarnode(0x400)
+    ptradd = FakeOp("PTRADD", ptradd_out, [alloc_output, index_vn, elem_size_vn])
+
+    store_val = FakeVarnode(0x500)
+    space_id = const(0)
+    store = FakeOp("STORE", None, [space_id, ptradd_out, store_val])
+
+    with caplog.at_level(logging.WARNING, logger="ghidra_decomp.alloc_map.tracing"):
+        entries = _build([call, ptradd, store])
+
+    assert len(entries) == 1
+    assert len(entries[0]["stores"]) >= 1
+    field_stores = [s for s in entries[0]["stores"] if s["kind"] == "field"]
+    assert len(field_stores) >= 1
+    assert field_stores[0]["base_type"] is None
+    assert any(
+        "PTRADD" in r.message and r.levelno >= logging.WARNING for r in caplog.records
+    )
+
+
+def test_broken_varnode_key_in_param_collection_logs_warning(caplog):
+    """A varnode that raises on getOffset() is skipped during param collection."""
+    good_vn = FakeVarnode(0x100, space="register")
+    bad_vn = FakeVarnode(0x200, space="register")
+    bad_vn.getOffset = lambda: (_ for _ in ()).throw(AttributeError("java null offset"))
+    op = FakeOp("COPY", FakeVarnode(0x300), [good_vn, bad_vn])
+
+    from ghidra_decomp.alloc_map.wrappers import _collect_param_varnodes
+
+    with caplog.at_level(logging.WARNING, logger="ghidra_decomp.alloc_map.wrappers"):
+        _collect_param_varnodes([op])
+
+    assert any(
+        "param collection" in r.message and r.levelno >= logging.WARNING
+        for r in caplog.records
+    )

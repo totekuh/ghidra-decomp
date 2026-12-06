@@ -47,7 +47,7 @@ def _resolve_callee(op, program, fm) -> tuple[str | None, str | None]:
                 if func is not None:
                     callee_name = func.getName()
         except Exception:
-            logger.debug("failed to resolve callee address", exc_info=True)
+            logger.warning("failed to resolve callee address", exc_info=True)
     return callee_name, callee_addr
 
 
@@ -111,7 +111,7 @@ def _classify_store(
     try:
         store_seq = store_op.getSeqnum().getTime()
     except Exception:
-        logger.debug("failed to get store op seqnum", exc_info=True)
+        logger.warning("failed to get store op seqnum", exc_info=True)
 
     stored_vn = inputs[2]
     store_vn_id = namer.id_for(stored_vn) if not stored_vn.isConstant() else None
@@ -141,7 +141,7 @@ def _classify_store(
                             type_name = type_name[:-1].rstrip()
                         base_type = type_name
             except Exception:
-                logger.debug("failed to resolve PTRADD base type", exc_info=True)
+                logger.warning("failed to resolve PTRADD base type", exc_info=True)
 
             return {
                 "kind": "field",
@@ -175,7 +175,7 @@ def _classify_store(
                             type_name = type_name[:-1].rstrip()
                         base_type = type_name
             except Exception:
-                logger.debug("failed to resolve PTRSUB base type", exc_info=True)
+                logger.warning("failed to resolve PTRSUB base type", exc_info=True)
 
             return {
                 "kind": "field",
@@ -192,7 +192,7 @@ def _classify_store(
         try:
             global_addr = int(addr_vn.getOffset())
         except Exception:
-            logger.debug("failed to read global store address", exc_info=True)
+            logger.warning("failed to read global store address", exc_info=True)
         return {
             "kind": "global",
             "base_type": None,
@@ -285,7 +285,7 @@ def _follow_output(
                         if namer.id_for(inp) in traced_ids:
                             input_matches.append((i, inp))
                     except Exception:
-                        logger.debug(
+                        logger.warning(
                             "failed to match input varnode at seq %d",
                             seq,
                             exc_info=True,
@@ -307,14 +307,14 @@ def _follow_output(
                         try:
                             global_addr = int(out.getOffset())
                         except Exception:
-                            logger.debug(
+                            logger.warning(
                                 "failed to read COPY global offset", exc_info=True
                             )
                         store_seq = -1
                         try:
                             store_seq = op.getSeqnum().getTime()
                         except Exception:
-                            logger.debug(
+                            logger.warning(
                                 "failed to get COPY store seqnum", exc_info=True
                             )
                         stores.append(
@@ -341,7 +341,7 @@ def _follow_output(
                     try:
                         call_seq = op.getSeqnum().getTime()
                     except Exception:
-                        logger.debug("failed to get CALL seqnum", exc_info=True)
+                        logger.warning("failed to get CALL seqnum", exc_info=True)
                     passed_to.append(
                         {
                             "callee": callee_name,
@@ -384,5 +384,7 @@ def _extract_struct_type(output_vn) -> str | None:
         if stripped != type_name:
             return stripped
     except Exception:
-        logger.debug("failed to extract struct type from output varnode", exc_info=True)
+        logger.warning(
+            "failed to extract struct type from output varnode", exc_info=True
+        )
     return None

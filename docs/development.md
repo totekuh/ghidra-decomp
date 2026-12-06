@@ -19,7 +19,7 @@ pytest tests/test_artifacts.py tests/test_decompiler_helpers.py \
        tests/test_filters.py tests/test_parallel.py tests/test_pcode.py \
        tests/test_alloc_map.py tests/test_callgraph_rendering.py \
        tests/test_kernel_gdt.py tests/test_struct_map.py \
-       tests/test_pdb.py tests/test_json_output.py
+       tests/test_pdb.py tests/test_json_output.py tests/test_polish.py
 pytest tests/test_multiarch_e2e.py::test_checked_in_fixture_hashes_and_provenance
 ```
 
@@ -50,9 +50,11 @@ src/ghidra_decomp/
 └── struct_map.py     struct/union type mapping
 ```
 
-Hard rule: max 400 lines per source file. When a file grows past the limit, split
-into a submodule package with `__init__.py` re-exports. Exception: `cli/main_cmd.py`
-(~420 lines, 280 are click decorator boilerplate).
+Soft target: ~400 lines per source file. When a file grows well past that, split
+into a submodule package with `__init__.py` re-exports. Known exceptions:
+`cli/main_cmd.py` (~550 lines, mostly click decorator boilerplate) and
+`extract/functions.py` (~500 lines, Ghidra metadata extraction with three-layer
+indirect call resolution).
 
 ## Full end-to-end suite
 

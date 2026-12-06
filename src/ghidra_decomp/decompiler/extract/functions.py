@@ -108,6 +108,109 @@ def _extract_unowned_references(program, owned_references: list[dict]) -> list[d
 
 
 _ADDRESS_TAKEN_REF_TYPES = frozenset({"DATA", "INDIRECTION"})
+_MAX_TABLE_SCAN = 512
+
+
+def _code_xrefs_to(addr, ref_manager, memory):
+    """Return references to *addr* whose source is in an executable block."""
+    results = []
+    for ref in ref_manager.getReferencesTo(addr):
+        ref_block = memory.getBlock(ref.getFromAddress())
+        if ref_block is not None and ref_block.isExecute():
+            results.append(ref)
+    return results
+
+
+def _find_table_region(
+    slot_addr,
+    memory,
+    ref_manager,
+    addr_factory,
+    pointer_size: int,
+    seen_table_bases: dict,
+    listing,
+    symbol_table,
+) -> list:
+    """Find code xrefs to the containing struct/table base for a data slot.
+
+    Three layers tried in order:
+    1. Data containment — Ghidra's composite type spanning the slot.
+    2. Symbol containment — nearest preceding symbol label.
+    3. Reference containment — nearest backward address with code xrefs.
+    """
+    try:
+        slot_int = int(slot_addr.getOffset())
+    except Exception:  # noqa: BLE001
+        return []
+
+    # Cache: check if this slot falls within a known base
+    for base_int, cached_refs in seen_table_bases.items():
+        if base_int <= slot_int < base_int + _MAX_TABLE_SCAN * pointer_size:
+            return cached_refs
+
+    base_addr = None
+
+    # Layer 1: data containment
+    try:
+        data = listing.getDataContaining(slot_addr)
+        if data is not None:
+            data_addr = data.getAddress()
+            if data_addr is not None and int(data_addr.getOffset()) != slot_int:
+                base_addr = data_addr
+    except Exception:  # noqa: BLE001, S110
+        pass
+
+    # Layer 2: symbol containment
+    if base_addr is None:
+        block = memory.getBlock(slot_addr) if memory is not None else None
+        try:
+            block_start = int(block.getStart().getOffset()) if block else 0
+        except Exception:  # noqa: BLE001
+            block_start = 0
+        candidate = slot_int - pointer_size
+        for _ in range(_MAX_TABLE_SCAN):
+            if candidate < block_start:
+                break
+            try:
+                cand_addr = addr_factory.getAddress(f"{candidate:x}")
+            except Exception:  # noqa: BLE001
+                break
+            try:
+                sym = symbol_table.getPrimarySymbol(cand_addr)
+                if sym is not None:
+                    base_addr = cand_addr
+                    break
+            except Exception:  # noqa: BLE001, S110
+                pass
+            candidate -= pointer_size
+
+    # Layer 3: reference containment
+    if base_addr is None:
+        block = memory.getBlock(slot_addr) if memory is not None else None
+        try:
+            block_start = int(block.getStart().getOffset()) if block else 0
+        except Exception:  # noqa: BLE001
+            block_start = 0
+        candidate = slot_int - pointer_size
+        for _ in range(_MAX_TABLE_SCAN):
+            if candidate < block_start:
+                break
+            try:
+                cand_addr = addr_factory.getAddress(f"{candidate:x}")
+            except Exception:  # noqa: BLE001
+                break
+            if _code_xrefs_to(cand_addr, ref_manager, memory):
+                base_addr = cand_addr
+                break
+            candidate -= pointer_size
+
+    if base_addr is None:
+        return []
+
+    base_int = int(base_addr.getOffset())
+    refs = _code_xrefs_to(base_addr, ref_manager, memory)
+    seen_table_bases[base_int] = refs
+    return refs
 
 
 def _resolve_address_taken(
@@ -123,6 +226,13 @@ def _resolve_address_taken(
     fm = program.getFunctionManager()
     memory = program.getMemory()
     addr_factory = program.getAddressFactory()
+    listing = program.getListing()
+    symbol_table = program.getSymbolTable()
+    try:
+        pointer_size = addr_factory.getDefaultAddressSpace().getSize() // 8
+    except Exception:  # noqa: BLE001
+        pointer_size = 8
+    seen_table_bases: dict[int, list] = {}
 
     for record in records:
         address_taken = False
@@ -154,9 +264,11 @@ def _resolve_address_taken(
 
             block = memory.getBlock(from_addr) if memory is not None else None
             if block is not None and not block.isExecute():
+                hop_found = False
                 for hop_ref in ref_manager.getReferencesTo(from_addr):
                     hop_caller = fm.getFunctionContaining(hop_ref.getFromAddress())
                     if hop_caller is not None:
+                        hop_found = True
                         _add_indirect_caller(
                             record,
                             record_by_address,
@@ -164,6 +276,27 @@ def _resolve_address_taken(
                             hop_ref.getFromAddress(),
                             existing_callers,
                         )
+
+                if not hop_found:
+                    for hop_ref in _find_table_region(
+                        from_addr,
+                        memory,
+                        ref_manager,
+                        addr_factory,
+                        pointer_size,
+                        seen_table_bases,
+                        listing,
+                        symbol_table,
+                    ):
+                        hop_caller = fm.getFunctionContaining(hop_ref.getFromAddress())
+                        if hop_caller is not None:
+                            _add_indirect_caller(
+                                record,
+                                record_by_address,
+                                hop_caller,
+                                hop_ref.getFromAddress(),
+                                existing_callers,
+                            )
 
         record["address_taken"] = address_taken
 

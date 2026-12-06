@@ -108,6 +108,79 @@ A function with no high function (a thunk, or a decompiler error) is skipped;
 when a record is written for it, it carries `{"function", "error"}` instead of
 the envelope, mirroring `decompilation.status`.
 
+## Callgraph (`callgraph.json`)
+
+A dict keyed by function hex address. Each entry records the function's calls,
+callers, and indirect call metadata:
+
+```json
+{
+  "00130650": {
+    "address": "00130650",
+    "name": "Java_sun_java2d_loops_Blit_Blit",
+    "address_taken": true,
+    "calls": [
+      {
+        "call_site": "001306a0",
+        "target_address": "00120000",
+        "target_function_address": "00120000",
+        "target_name": "SurfaceData_IntersectBounds",
+        "reference_type": "UNCONDITIONAL_CALL"
+      }
+    ],
+    "called_by": [
+      {
+        "call_site": "0013d8a4",
+        "address": "0013d800",
+        "name": "RegisterByteGray",
+        "reference_type": "DATA_INDIRECT",
+        "indirect": true
+      }
+    ]
+  }
+}
+```
+
+- **`address_taken`** — `true` when the function's entry address appears as a
+  constant in a DATA or INDIRECTION reference (function pointer tables, callbacks).
+- **`calls[].reference_type`** — `"UNCONDITIONAL_CALL"` for direct calls,
+  `"COMPUTED_CALL"` for indirect calls resolved via CALLIND pcode tracing.
+- **`calls[].indirect`** — `true` on edges resolved through pointer tables or
+  address_taken analysis, absent on direct calls.
+- **`called_by[].reference_type`** — `"UNCONDITIONAL_CALL"` for direct callers,
+  `"COMPUTED_CALL"` for pcode-resolved indirect callers, `"DATA_INDIRECT"` for
+  callers found via address_taken hop walks or three-layer base detection.
+
+Indirect call resolution uses three strategies: CALLIND pcode tracing through
+LOAD/PTRADD chains, two-hop reference walks through data sections, and
+three-layer struct base detection (data containment, symbol lookup, reference
+scan). Table scanning tolerates up to 2 consecutive NULL gaps.
+
+## Strings (`strings.json`)
+
+An array of defined string constants with cross-references:
+
+```json
+{
+  "address": "000e63f8",
+  "value": " user %s ",
+  "length": 10,
+  "xrefs": [
+    {
+      "from_address": "000af0a0",
+      "function": "oal_wan_initBpa",
+      "function_address": "000af080"
+    }
+  ]
+}
+```
+
+- **`xrefs`** — instruction-level references to the string address. Each entry
+  names the instruction address (`from_address`), the containing function, and
+  the function's entry point. `function` and `function_address` are `null` when
+  the reference originates outside any known function.
+- Addresses are hex strings without `0x` prefix, matching pcode conventions.
+
 ## Allocation map (`--alloc-map`)
 
 With `--alloc-map`, the export produces `alloc_map.json` recording every allocation

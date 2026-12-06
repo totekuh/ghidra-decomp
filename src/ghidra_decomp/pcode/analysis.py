@@ -221,6 +221,7 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
 
 
 _MAX_TABLE_ENTRIES = 256
+_MAX_NULL_GAP = 2
 _TRANSPARENT_OPS = frozenset({"CAST", "COPY", "INT_ZEXT", "INT_SEXT"})
 
 
@@ -297,6 +298,7 @@ def _scan_table_entries(mem, fm, base_int: int, stride: int, addr_factory):
     if stride <= 0 or stride > 8:
         stride = 8
     results: list[tuple[str, str]] = []
+    consecutive_gaps = 0
     for i in range(_MAX_TABLE_ENTRIES):
         offset = base_int + i * stride
         try:
@@ -305,14 +307,24 @@ def _scan_table_entries(mem, fm, base_int: int, stride: int, addr_factory):
             break
         value = _read_unsigned(mem, addr, stride)
         if value is None or value == 0:
-            break
+            consecutive_gaps += 1
+            if consecutive_gaps > _MAX_NULL_GAP:
+                break
+            continue
         try:
             target_addr = addr_factory.getAddress(f"{value:x}")
         except Exception:  # noqa: BLE001
-            break
+            consecutive_gaps += 1
+            if consecutive_gaps > _MAX_NULL_GAP:
+                break
+            continue
         func = fm.getFunctionAt(target_addr)
         if func is None:
-            break
+            consecutive_gaps += 1
+            if consecutive_gaps > _MAX_NULL_GAP:
+                break
+            continue
+        consecutive_gaps = 0
         results.append((func.getEntryPoint().toString(), func.getName()))
     return results
 

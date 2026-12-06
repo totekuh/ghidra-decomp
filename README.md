@@ -100,6 +100,24 @@ Typical output: 20,000+ types (structs, unions, enums) in under 20 seconds.
 
 The kernel source tree must have `make defconfig && make prepare` run first (or pass `--kernel-config` pointing to a `.config` or `autoconf.h`).
 
+## Indirect Call Resolution
+
+The callgraph resolves indirect calls through function pointer tables, including
+heterogeneous structs (e.g. AWT Primitives dispatch tables where data pointers
+are interleaved with function pointers). Three strategies are tried:
+
+1. **CALLIND pcode tracing** — follows CALLIND targets through LOAD/PTRADD
+   chains to pointer tables, scans entries, adds caller edges.
+2. **address_taken hop walk** — when a function's address appears in `.data`,
+   walks references to find the registration or dispatch site.
+3. **Three-layer base detection** — when individual table slots have no code
+   xrefs, finds the containing struct base via Ghidra's data type system,
+   symbol table, or reference graph, then resolves code xrefs to the base.
+
+Table scanning tolerates up to 2 consecutive NULL or non-function gaps. Results
+are cached per struct base, so large dispatch tables with hundreds of slots
+resolve efficiently.
+
 ## Polish
 
 By default, decompiled pseudocode is run through a post-processing pipeline that

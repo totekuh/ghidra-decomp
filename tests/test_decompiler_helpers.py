@@ -44,12 +44,22 @@ from ghidra_decomp.decompiler import (
 class Address:
     def __init__(self, value):
         self.value = value
+        try:
+            self._int = int(value, 16)
+        except (ValueError, TypeError):
+            self._int = 0
 
     def toString(self):
         return self.value
 
     def __str__(self):
         return self.value
+
+    def getOffset(self):
+        return self._int
+
+    def add(self, offset):
+        return Address(f"{self._int + offset:08x}")
 
 
 def test_artifact_stem_is_bounded_ascii_portable_and_collision_resistant():
@@ -1283,7 +1293,12 @@ def _address_taken_program(refs_to, *, functions=None, executable_addrs=None):
             getFunctionContaining=get_function_containing,
         ),
         getMemory=lambda: SimpleNamespace(getBlock=get_block),
-        getAddressFactory=lambda: SimpleNamespace(getAddress=lambda v: Address(v)),
+        getAddressFactory=lambda: SimpleNamespace(
+            getAddress=lambda v: Address(v),
+            getDefaultAddressSpace=lambda: SimpleNamespace(getSize=lambda: 64),
+        ),
+        getListing=lambda: SimpleNamespace(getDataContaining=lambda addr: None),
+        getSymbolTable=lambda: SimpleNamespace(getPrimarySymbol=lambda addr: None),
     )
 
 
@@ -1403,3 +1418,416 @@ def test_address_taken_deduplicates_existing_callers():
 
     assert target["address_taken"] is True
     assert len(target["called_by"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# Three-layer base detection tests for _resolve_address_taken
+# ---------------------------------------------------------------------------
+
+
+def _three_layer_program(
+    refs_to,
+    *,
+    functions=None,
+    block_ranges=None,
+    data_containing=None,
+    primary_symbols=None,
+    pointer_size=8,
+):
+    """Fake program with Listing, SymbolTable, and Memory for three-layer tests.
+
+    data_containing: dict mapping hex addr string to (base_hex, length) for
+        getDataContaining — returns a Data object spanning base..base+length.
+    primary_symbols: dict mapping hex addr string to symbol name string.
+    """
+    functions = functions or {}
+    block_ranges = block_ranges or []
+    data_containing = data_containing or {}
+    primary_symbols = primary_symbols or {}
+
+    def get_refs_to(addr):
+        return list(refs_to.get(addr.toString(), []))
+
+    def get_function_containing(addr):
+        return functions.get(addr.toString())
+
+    def get_function_at(addr):
+        return functions.get(addr.toString())
+
+    def get_block(addr):
+        addr_int = addr.getOffset()
+        for start, end, executable in block_ranges:
+            if start <= addr_int <= end:
+                return SimpleNamespace(
+                    isExecute=lambda e=executable: e,
+                    getStart=lambda s=start: Address(f"{s:08x}"),
+                    getEnd=lambda e=end: Address(f"{e:08x}"),
+                )
+        return SimpleNamespace(
+            isExecute=lambda: False,
+            getStart=lambda: Address("00000000"),
+            getEnd=lambda: Address("ffffffff"),
+        )
+
+    def get_data_containing(addr):
+        for base_hex, length in data_containing.values():
+            base_int = int(base_hex, 16)
+            addr_int = addr.getOffset()
+            if base_int <= addr_int < base_int + length:
+                return SimpleNamespace(
+                    getAddress=lambda b=base_hex: Address(b),
+                    getLength=lambda l=length: l,
+                )
+        return None
+
+    def get_primary_symbol(addr):
+        a = addr.toString()
+        name = primary_symbols.get(a)
+        if name is not None:
+            return SimpleNamespace(getName=lambda n=name: n, getAddress=lambda: addr)
+        return None
+
+    def get_address(value):
+        return Address(value)
+
+    return SimpleNamespace(
+        getReferenceManager=lambda: SimpleNamespace(getReferencesTo=get_refs_to),
+        getFunctionManager=lambda: SimpleNamespace(
+            getFunctionAt=get_function_at,
+            getFunctionContaining=get_function_containing,
+        ),
+        getMemory=lambda: SimpleNamespace(getBlock=get_block),
+        getAddressFactory=lambda: SimpleNamespace(
+            getAddress=get_address,
+            getDefaultAddressSpace=lambda: SimpleNamespace(
+                getSize=lambda: pointer_size * 8,
+            ),
+        ),
+        getListing=lambda: SimpleNamespace(getDataContaining=get_data_containing),
+        getSymbolTable=lambda: SimpleNamespace(getPrimarySymbol=get_primary_symbol),
+    )
+
+
+# --- Positive cases ---
+
+
+def test_layer1_data_containment():
+    """Layer 1: slot inside composite Data object resolves base via Listing."""
+    dispatch = SimpleNamespace(
+        getName=lambda: "dispatch",
+        getEntryPoint=lambda: Address("00103000"),
+    )
+    refs = {
+        "00102000": [_fake_ref("001c5008", "00102000", "DATA")],
+        "001c5000": [_fake_ref("00103020", "001c5000", "DATA")],
+        "1c5000": [_fake_ref("00103020", "1c5000", "DATA")],
+    }
+    program = _three_layer_program(
+        refs,
+        functions={"00103020": dispatch},
+        block_ranges=[
+            (0x00100000, 0x00104000, True),
+            (0x001C0000, 0x001D0000, False),
+        ],
+        data_containing={"001c5008": ("001c5000", 0x100)},
+    )
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
+    records = [target, dispatch_rec]
+    record_by_address = {"00102000": target, "00103000": dispatch_rec}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 1
+    assert target["called_by"][0]["name"] == "dispatch"
+    assert target["called_by"][0]["indirect"] is True
+
+
+def test_layer2_symbol_containment():
+    """Layer 2: no composite type, but symbol before slot resolves base."""
+    dispatch = SimpleNamespace(
+        getName=lambda: "dispatch",
+        getEntryPoint=lambda: Address("00103000"),
+    )
+    refs = {
+        "00102000": [_fake_ref("001c5010", "00102000", "DATA")],
+        "001c5000": [_fake_ref("00103020", "001c5000", "DATA")],
+        "1c5000": [_fake_ref("00103020", "1c5000", "DATA")],
+    }
+    program = _three_layer_program(
+        refs,
+        functions={"00103020": dispatch},
+        block_ranges=[
+            (0x00100000, 0x00104000, True),
+            (0x001C0000, 0x001D0000, False),
+        ],
+        primary_symbols={"001c5000": "MyPrimitives"},
+    )
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
+    records = [target, dispatch_rec]
+    record_by_address = {"00102000": target, "00103000": dispatch_rec}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 1
+    assert target["called_by"][0]["name"] == "dispatch"
+
+
+def test_layer3_reference_containment():
+    """Layer 3: no types or symbols, but backward address has code xrefs."""
+    dispatch = SimpleNamespace(
+        getName=lambda: "dispatch",
+        getEntryPoint=lambda: Address("00103000"),
+    )
+    refs = {
+        "00102000": [_fake_ref("001c5010", "00102000", "DATA")],
+        "001c5008": [_fake_ref("00103020", "001c5008", "DATA")],
+        "1c5008": [_fake_ref("00103020", "1c5008", "DATA")],
+    }
+    program = _three_layer_program(
+        refs,
+        functions={"00103020": dispatch},
+        block_ranges=[
+            (0x00100000, 0x00104000, True),
+            (0x001C0000, 0x001D0000, False),
+        ],
+    )
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
+    records = [target, dispatch_rec]
+    record_by_address = {"00102000": target, "00103000": dispatch_rec}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 1
+    assert target["called_by"][0]["name"] == "dispatch"
+
+
+def test_cache_hit_reuses_base():
+    """Second slot in same struct resolves instantly via cache."""
+    dispatch = SimpleNamespace(
+        getName=lambda: "dispatch",
+        getEntryPoint=lambda: Address("00103000"),
+    )
+    refs = {
+        "00102000": [_fake_ref("001c5008", "00102000", "DATA")],
+        "00102100": [_fake_ref("001c5010", "00102100", "DATA")],
+        "001c5000": [_fake_ref("00103020", "001c5000", "DATA")],
+        "1c5000": [_fake_ref("00103020", "1c5000", "DATA")],
+    }
+    program = _three_layer_program(
+        refs,
+        functions={"00103020": dispatch},
+        block_ranges=[
+            (0x00100000, 0x00104000, True),
+            (0x001C0000, 0x001D0000, False),
+        ],
+        data_containing={
+            "001c5008": ("001c5000", 0x100),
+            "001c5010": ("001c5000", 0x100),
+        },
+    )
+    target1 = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    target2 = {"address": "00102100", "name": "blit_rgb", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
+    records = [target1, target2, dispatch_rec]
+    record_by_address = {
+        "00102000": target1,
+        "00102100": target2,
+        "00103000": dispatch_rec,
+    }
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert len(target1["called_by"]) == 1
+    assert len(target2["called_by"]) == 1
+    assert target1["called_by"][0]["name"] == "dispatch"
+    assert target2["called_by"][0]["name"] == "dispatch"
+
+
+# --- Negative cases ---
+
+
+def test_no_base_found_all_layers_fail():
+    """All three layers fail — no composite type, no symbols, no refs backward."""
+    refs = {
+        "00102000": [_fake_ref("001c5008", "00102000", "DATA")],
+    }
+    program = _three_layer_program(
+        refs,
+        block_ranges=[
+            (0x001C5008, 0x001C5008, False),
+        ],
+    )
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    records = [target]
+    record_by_address = {"00102000": target}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 0
+
+
+def test_base_has_no_code_xrefs():
+    """Base found via Layer 1 but no code references to it."""
+    refs = {
+        "00102000": [_fake_ref("001c5008", "00102000", "DATA")],
+    }
+    program = _three_layer_program(
+        refs,
+        block_ranges=[
+            (0x001C0000, 0x001D0000, False),
+        ],
+        data_containing={"001c5008": ("001c5000", 0x100)},
+    )
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    records = [target]
+    record_by_address = {"00102000": target}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 0
+
+
+def test_slot_is_base_itself():
+    """When slot is at the struct base, hop-2 finds xrefs directly (no fallback needed).
+
+    The ref FROM 001c5000 triggers hop-2 which queries getReferencesTo(001c5000).
+    That returns the code xref from dispatch, so hop-2 resolves it — the
+    three-layer fallback is never reached.
+    """
+    dispatch = SimpleNamespace(
+        getName=lambda: "dispatch",
+        getEntryPoint=lambda: Address("00103000"),
+    )
+    refs = {
+        "00102000": [_fake_ref("001c5000", "00102000", "DATA")],
+        "001c5000": [_fake_ref("00103020", "001c5000", "DATA")],
+    }
+    program = _three_layer_program(
+        refs,
+        functions={"00103020": dispatch},
+        block_ranges=[
+            (0x00100000, 0x00104000, True),
+            (0x001C0000, 0x001D0000, False),
+        ],
+        data_containing={"001c5000": ("001c5000", 0x100)},
+    )
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
+    records = [target, dispatch_rec]
+    record_by_address = {"00102000": target, "00103000": dispatch_rec}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 1
+    assert target["called_by"][0]["name"] == "dispatch"
+
+
+# --- Edge cases ---
+
+
+def test_heterogeneous_struct():
+    """AWT pattern: data pointers interleaved with function pointers.
+    Layer 1 finds base despite non-function entries in the struct."""
+    dispatch = SimpleNamespace(
+        getName=lambda: "dispatch",
+        getEntryPoint=lambda: Address("00103000"),
+    )
+    refs = {
+        "00102000": [_fake_ref("001c5028", "00102000", "DATA")],
+        "001c5000": [_fake_ref("00103020", "001c5000", "DATA")],
+        "1c5000": [_fake_ref("00103020", "1c5000", "DATA")],
+    }
+    program = _three_layer_program(
+        refs,
+        functions={"00103020": dispatch},
+        block_ranges=[
+            (0x00100000, 0x00104000, True),
+            (0x001C0000, 0x001D0000, False),
+        ],
+        data_containing={"001c5028": ("001c5000", 0x200)},
+    )
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
+    records = [target, dispatch_rec]
+    record_by_address = {"00102000": target, "00103000": dispatch_rec}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 1
+    assert target["called_by"][0]["name"] == "dispatch"
+
+
+def test_stripped_binary_no_symbols():
+    """Layers 1 and 2 fail. Layer 3 finds base via backward code xref scan."""
+    dispatch = SimpleNamespace(
+        getName=lambda: "dispatch",
+        getEntryPoint=lambda: Address("00103000"),
+    )
+    refs = {
+        "00102000": [_fake_ref("001c5020", "00102000", "DATA")],
+        "001c5010": [_fake_ref("00103020", "001c5010", "DATA")],
+        "1c5010": [_fake_ref("00103020", "1c5010", "DATA")],
+    }
+    program = _three_layer_program(
+        refs,
+        functions={"00103020": dispatch},
+        block_ranges=[
+            (0x00100000, 0x00104000, True),
+            (0x001C0000, 0x001D0000, False),
+        ],
+    )
+    target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
+    records = [target, dispatch_rec]
+    record_by_address = {"00102000": target, "00103000": dispatch_rec}
+
+    _resolve_address_taken(program, records, record_by_address)
+
+    assert target["address_taken"] is True
+    assert len(target["called_by"]) == 1
+    assert target["called_by"][0]["name"] == "dispatch"

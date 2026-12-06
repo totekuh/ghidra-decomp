@@ -18,7 +18,8 @@ mypy src/ghidra_decomp/ --ignore-missing-imports
 pytest tests/test_artifacts.py tests/test_decompiler_helpers.py \
        tests/test_filters.py tests/test_parallel.py tests/test_pcode.py \
        tests/test_alloc_map.py tests/test_callgraph_rendering.py \
-       tests/test_kernel_gdt.py tests/test_struct_map.py
+       tests/test_kernel_gdt.py tests/test_struct_map.py \
+       tests/test_pdb.py tests/test_json_output.py
 pytest tests/test_multiarch_e2e.py::test_checked_in_fixture_hashes_and_provenance
 ```
 

@@ -23,8 +23,10 @@ pytest tests/test_artifacts.py tests/test_decompiler_helpers.py \
 pytest tests/test_multiarch_e2e.py::test_checked_in_fixture_hashes_and_provenance
 ```
 
-`tests/test_pcode.py` and `tests/test_alloc_map.py` drive their respective modules
-with fakes, so they need neither Ghidra nor Docker.
+`tests/test_pcode.py`, `tests/test_alloc_map.py`, and `tests/test_decompiler_helpers.py`
+drive their respective modules with fakes, so they need neither Ghidra nor Docker.
+`test_decompiler_helpers.py` includes three-layer base detection tests for indirect call
+resolution (data containment, symbol lookup, reference scan).
 
 CI installs the project and pytest before running these fast unit/CLI tests and the
 checked-in fixture checksum/provenance validation. It does not start embedded Ghidra.

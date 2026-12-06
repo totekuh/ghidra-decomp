@@ -708,8 +708,10 @@ def test_table_scan_skips_single_null():
     }
     prog = _table_scan_program(
         functions={
-            "00401000": func_a, "401000": func_a,
-            "00401010": func_b, "401010": func_b,
+            "00401000": func_a,
+            "401000": func_a,
+            "00401010": func_b,
+            "401010": func_b,
         },
         table_data=table_data,
     )
@@ -742,8 +744,10 @@ def test_table_scan_skips_non_function_within_tolerance():
     }
     prog = _table_scan_program(
         functions={
-            "00401000": func_a, "401000": func_a,
-            "00401010": func_b, "401010": func_b,
+            "00401000": func_a,
+            "401000": func_a,
+            "00401010": func_b,
+            "401010": func_b,
         },
         table_data=table_data,
     )
@@ -776,8 +780,10 @@ def test_table_scan_stops_after_exceeding_gap():
     }
     prog = _table_scan_program(
         functions={
-            "00401000": func_a, "401000": func_a,
-            "00401010": func_b, "401010": func_b,
+            "00401000": func_a,
+            "401000": func_a,
+            "00401010": func_b,
+            "401010": func_b,
         },
         table_data=table_data,
     )
@@ -816,9 +822,12 @@ def test_table_scan_resets_gap_on_valid():
     }
     prog = _table_scan_program(
         functions={
-            "00401000": func_a, "401000": func_a,
-            "00401010": func_b, "401010": func_b,
-            "00401020": func_c, "401020": func_c,
+            "00401000": func_a,
+            "401000": func_a,
+            "00401010": func_b,
+            "401010": func_b,
+            "00401020": func_c,
+            "401020": func_c,
         },
         table_data=table_data,
     )

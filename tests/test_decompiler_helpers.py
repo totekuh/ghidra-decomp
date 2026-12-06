@@ -1532,7 +1532,12 @@ def test_layer1_data_containment():
         data_containing={"001c5008": ("001c5000", 0x100)},
     )
     target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
-    dispatch_rec = {"address": "00103000", "name": "dispatch", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
     records = [target, dispatch_rec]
     record_by_address = {"00102000": target, "00103000": dispatch_rec}
 
@@ -1565,7 +1570,12 @@ def test_layer2_symbol_containment():
         primary_symbols={"001c5000": "MyPrimitives"},
     )
     target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
-    dispatch_rec = {"address": "00103000", "name": "dispatch", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
     records = [target, dispatch_rec]
     record_by_address = {"00102000": target, "00103000": dispatch_rec}
 
@@ -1596,7 +1606,12 @@ def test_layer3_reference_containment():
         ],
     )
     target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
-    dispatch_rec = {"address": "00103000", "name": "dispatch", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
     records = [target, dispatch_rec]
     record_by_address = {"00102000": target, "00103000": dispatch_rec}
 
@@ -1633,10 +1648,17 @@ def test_cache_hit_reuses_base():
     )
     target1 = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
     target2 = {"address": "00102100", "name": "blit_rgb", "calls": [], "called_by": []}
-    dispatch_rec = {"address": "00103000", "name": "dispatch", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
     records = [target1, target2, dispatch_rec]
     record_by_address = {
-        "00102000": target1, "00102100": target2, "00103000": dispatch_rec,
+        "00102000": target1,
+        "00102100": target2,
+        "00103000": dispatch_rec,
     }
 
     _resolve_address_taken(program, records, record_by_address)
@@ -1718,7 +1740,12 @@ def test_slot_is_base_itself():
         data_containing={"001c5000": ("001c5000", 0x100)},
     )
     target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
-    dispatch_rec = {"address": "00103000", "name": "dispatch", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
     records = [target, dispatch_rec]
     record_by_address = {"00102000": target, "00103000": dispatch_rec}
 
@@ -1754,7 +1781,12 @@ def test_heterogeneous_struct():
         data_containing={"001c5028": ("001c5000", 0x200)},
     )
     target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
-    dispatch_rec = {"address": "00103000", "name": "dispatch", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
     records = [target, dispatch_rec]
     record_by_address = {"00102000": target, "00103000": dispatch_rec}
 
@@ -1785,7 +1817,12 @@ def test_stripped_binary_no_symbols():
         ],
     )
     target = {"address": "00102000", "name": "blit_gray", "calls": [], "called_by": []}
-    dispatch_rec = {"address": "00103000", "name": "dispatch", "calls": [], "called_by": []}
+    dispatch_rec = {
+        "address": "00103000",
+        "name": "dispatch",
+        "calls": [],
+        "called_by": [],
+    }
     records = [target, dispatch_rec]
     record_by_address = {"00102000": target, "00103000": dispatch_rec}
 

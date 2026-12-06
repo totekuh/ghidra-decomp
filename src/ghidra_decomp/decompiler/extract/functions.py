@@ -288,9 +288,7 @@ def _resolve_address_taken(
                         listing,
                         symbol_table,
                     ):
-                        hop_caller = fm.getFunctionContaining(
-                            hop_ref.getFromAddress()
-                        )
+                        hop_caller = fm.getFunctionContaining(hop_ref.getFromAddress())
                         if hop_caller is not None:
                             _add_indirect_caller(
                                 record,

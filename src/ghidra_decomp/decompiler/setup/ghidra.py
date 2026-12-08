@@ -33,7 +33,15 @@ def _start_pyghidra(ghidra_path: Path | None, vm_args: list[str] | None = None):
             if vm_args:
                 for arg in vm_args:
                     launcher.add_vmargs(arg)
-            launcher.start()
+            import logging as _logging
+
+            _props_logger = _logging.getLogger("pyghidra.properties")
+            _prev_level = _props_logger.level
+            _props_logger.setLevel(_logging.CRITICAL)
+            try:
+                launcher.start()
+            finally:
+                _props_logger.setLevel(_prev_level)
         except Exception as e:
             hint = ""
             if not ghidra_path:

@@ -1667,3 +1667,122 @@ def test_serialize_without_stack_entries():
 
 def test_schema_version_is_2():
     assert ALLOC_MAP_SCHEMA_VERSION == 2
+
+
+# ── size extraction at arg index 2+ ────────────────────────────────────
+
+
+def test_posix_memalign_size_at_arg2():
+    """posix_memalign(&ptr, alignment, size) — size is arg index 2."""
+    target = _callee_addr("posix_memalign", "00406300")
+    ptr_vn = FakeVarnode(0x100, space="register")
+    align_vn = FakeVarnode(0x110, space="const")
+    output = FakeVarnode(0x200)
+    call = FakeOp("CALL", output, [target, ptr_vn, align_vn, const(4096)])
+
+    hf = fake_high_function([call])
+    func = fake_func(name="aligned_buf")
+    program = fake_program(
+        functions={"00406300": SimpleNamespace(getName=lambda: "posix_memalign")}
+    )
+    namer = VarnodeNamer()
+    namer.id_for(output)
+    namer.id_for(ptr_vn)
+
+    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, [call])
+    assert len(entries) == 1
+    assert entries[0]["size"] == 4096
+    assert entries[0]["size_expr"] == "const"
+
+
+def test_os_alloc_mem_size_at_arg2():
+    """os_alloc_mem(pAd, &ptr, size) — size is arg index 2."""
+    target = _callee_addr("os_alloc_mem", "00406400")
+    pad_vn = FakeVarnode(0x100, space="register")
+    ptr_vn = FakeVarnode(0x110, space="register")
+    output = FakeVarnode(0x200)
+    call = FakeOp("CALL", output, [target, pad_vn, ptr_vn, const(256)])
+
+    hf = fake_high_function([call])
+    func = fake_func(name="mtk_alloc")
+    program = fake_program(
+        functions={"00406400": SimpleNamespace(getName=lambda: "os_alloc_mem")}
+    )
+    namer = VarnodeNamer()
+    namer.id_for(output)
+    namer.id_for(pad_vn)
+    namer.id_for(ptr_vn)
+
+    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, [call])
+    assert len(entries) == 1
+    assert entries[0]["callee"] == "os_alloc_mem"
+    assert entries[0]["size"] == 256
+    assert entries[0]["size_expr"] == "const"
+
+
+def test_heap_alloc_size_at_arg2():
+    """HeapAlloc(hHeap, dwFlags, dwBytes) — size is arg index 2."""
+    target = _callee_addr("HeapAlloc", "00406500")
+    heap_vn = FakeVarnode(0x100, space="register")
+    flags_vn = FakeVarnode(0x110, space="const")
+    output = FakeVarnode(0x200)
+    call = FakeOp("CALL", output, [target, heap_vn, flags_vn, const(2048)])
+
+    hf = fake_high_function([call])
+    func = fake_func(name="win_alloc")
+    program = fake_program(
+        functions={"00406500": SimpleNamespace(getName=lambda: "HeapAlloc")}
+    )
+    namer = VarnodeNamer()
+    namer.id_for(output)
+    namer.id_for(heap_vn)
+
+    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, [call])
+    assert len(entries) == 1
+    assert entries[0]["callee"] == "HeapAlloc"
+    assert entries[0]["size"] == 2048
+    assert entries[0]["size_expr"] == "const"
+
+
+def test_pvportmalloc_freertos():
+    """pvPortMalloc(size) — FreeRTOS, size at index 0."""
+    target = _callee_addr("pvPortMalloc", "00406600")
+    output = FakeVarnode(0x200)
+    call = FakeOp("CALL", output, [target, const(512)])
+
+    hf = fake_high_function([call])
+    func = fake_func(name="rtos_alloc")
+    program = fake_program(
+        functions={"00406600": SimpleNamespace(getName=lambda: "pvPortMalloc")}
+    )
+    namer = VarnodeNamer()
+    namer.id_for(output)
+
+    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, [call])
+    assert len(entries) == 1
+    assert entries[0]["callee"] == "pvPortMalloc"
+    assert entries[0]["size"] == 512
+
+
+def test_load_allocators_merges_custom_config(tmp_path):
+    """Custom config merges with defaults, both entries accessible."""
+    config = tmp_path / "custom.json"
+    config.write_text(json.dumps({"my_vendor_alloc": {"index": 2}}))
+    result = load_allocators(config)
+    assert result["my_vendor_alloc"] == {"index": 2}
+    assert "malloc" in result
+    assert "os_alloc_mem" in result
+
+
+def test_catalog_contains_vendor_allocators():
+    """Spot-check: vendor allocators added to DEFAULT_ALLOCATORS."""
+    assert DEFAULT_ALLOCATORS["os_alloc_mem"] == {"index": 2}
+    assert DEFAULT_ALLOCATORS["qdf_mem_malloc"] == {"index": 0}
+    assert DEFAULT_ALLOCATORS["osl_malloc"] == {"index": 1}
+    assert DEFAULT_ALLOCATORS["pvPortMalloc"] == {"index": 0}
+    assert DEFAULT_ALLOCATORS["HeapAlloc"] == {"index": 2}
+    assert DEFAULT_ALLOCATORS["heap_caps_malloc"] == {"index": 0}
+    assert DEFAULT_ALLOCATORS["_Znwm"] == {"index": 0}
+    assert DEFAULT_ALLOCATORS["__rust_alloc"] == {"index": 0}
+    assert DEFAULT_ALLOCATORS["ExAllocatePoolWithTag"] == {"index": 1}
+    assert DEFAULT_ALLOCATORS["dma_alloc_coherent"] == {"index": 1}

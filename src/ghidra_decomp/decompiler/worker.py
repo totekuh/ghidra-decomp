@@ -269,6 +269,8 @@ def _serialize_pcode(
                     "wrapper detection failed for %s", func.getName(), exc_info=True
                 )
                 wrapper_candidate = None
+
+    if alloc_map:
         try:
             stack_entries = build_stack_alloc_entries(high_function, func)
         except Exception:

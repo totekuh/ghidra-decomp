@@ -16,7 +16,7 @@ ALLOC_MAP_SCHEMA_VERSION = 2
 #   None                  — size is implicit or unknown (strdup, cache allocs)
 
 DEFAULT_ALLOCATORS: dict[str, dict[str, Any] | None] = {
-    # Standard libc
+    # ── Standard libc ───────────────────────────────────────────────────
     "malloc": {"index": 0},
     "calloc": {"product": [0, 1]},
     "realloc": {"index": 1},
@@ -28,7 +28,11 @@ DEFAULT_ALLOCATORS: dict[str, dict[str, Any] | None] = {
     "valloc": {"index": 0},
     "strdup": None,
     "strndup": {"index": 1},
-    # Linux kernel
+    # ── glibc internals (visible in static binaries) ────────────────────
+    "__libc_malloc": {"index": 0},
+    "__libc_calloc": {"product": [0, 1]},
+    "__libc_memalign": {"index": 1},
+    # ── Linux kernel — core slab ────────────────────────────────────────
     "kmalloc": {"index": 0},
     "kzalloc": {"index": 0},
     "kcalloc": {"product": [0, 1]},
@@ -48,12 +52,157 @@ DEFAULT_ALLOCATORS: dict[str, dict[str, Any] | None] = {
     "__kmalloc": {"index": 0},
     "kmalloc_node": {"index": 0},
     "kzalloc_node": {"index": 0},
+    "kmemdup": {"index": 1},
+    "kvmalloc_node": {"index": 0},
+    "__alloc_percpu": {"index": 0},
+    "__alloc_percpu_gfp": {"index": 0},
+    "alloc_pages_exact": {"index": 0},
+    # ── Linux kernel — network ──────────────────────────────────────────
     "alloc_skb": {"index": 0},
     "__alloc_skb": {"index": 0},
     "netdev_alloc_skb": {"index": 1},
+    "__netdev_alloc_skb": {"index": 1},
     "dev_alloc_skb": {"index": 0},
+    "napi_alloc_skb": {"index": 1},
+    "__napi_alloc_skb": {"index": 1},
+    "netdev_alloc_frag": {"index": 0},
+    "napi_alloc_frag": {"index": 0},
+    "sock_kmalloc": {"index": 1},
+    "sock_wmalloc": {"index": 1},
+    "sock_alloc_send_skb": {"index": 1},
     "skb_copy": None,
     "skb_clone": None,
+    # ── Linux kernel — DMA ──────────────────────────────────────────────
+    "dma_alloc_attrs": {"index": 1},
+    "dma_alloc_coherent": {"index": 1},
+    "dmam_alloc_coherent": {"index": 1},
+    "dma_alloc_wc": {"index": 1},
+    "dma_alloc_noncoherent": {"index": 1},
+    "usb_alloc_coherent": {"index": 1},
+    # ── MediaTek / Ralink ───────────────────────────────────────────────
+    "os_alloc_mem": {"index": 2},
+    "os_alloc_mem_suspend": {"index": 2},
+    "RtmpOsVmalloc": {"index": 0},
+    "AdapterBlockAllocateMemory": {"index": 2},
+    "RTMP_AllocateFragPacketBuffer": {"index": 1},
+    "RTMP_AllocateTxPacketBuffer": {"index": 1},
+    "RtmpOSNetPktAlloc": {"index": 1},
+    "RTMP_OS_Alloc_RscOnly": {"index": 1},
+    "RTMP_OS_Alloc_Rsc": {"index": 2},
+    # ── Qualcomm QCA / qcacld ───────────────────────────────────────────
+    "qdf_mem_malloc": {"index": 0},
+    "qdf_mem_malloc_fl": {"index": 0},
+    "qdf_mem_malloc_debug": {"index": 0},
+    "qdf_mem_malloc_atomic": {"index": 0},
+    "qdf_mem_alloc_consistent": {"index": 2},
+    "qdf_nbuf_alloc": {"index": 1},
+    "adf_os_mem_alloc": {"index": 1},
+    "adf_os_mem_alloc_consistent": {"index": 1},
+    "vos_mem_malloc": {"index": 0},
+    "A_MALLOC": {"index": 0},
+    "A_MALLOC_NOWAIT": {"index": 0},
+    # ── Broadcom ────────────────────────────────────────────────────────
+    "osl_malloc": {"index": 1},
+    "osl_debug_malloc": {"index": 1},
+    "brcmu_pkt_buf_get_skb": {"index": 0},
+    # ── Intel WiFi ──────────────────────────────────────────────────────
+    "iwl_pcie_alloc_dma_ptr": {"index": 2},
+    # ── Realtek (out-of-tree drivers) ───────────────────────────────────
+    "_rtw_malloc": {"index": 0},
+    "_rtw_zmalloc": {"index": 0},
+    "_rtw_vmalloc": {"index": 0},
+    "rtw_malloc2d": {"index": 2},
+    # ── FreeRTOS ────────────────────────────────────────────────────────
+    "pvPortMalloc": {"index": 0},
+    "pvPortCalloc": {"product": [0, 1]},
+    # ── Zephyr ──────────────────────────────────────────────────────────
+    "k_malloc": {"index": 0},
+    "k_calloc": {"product": [0, 1]},
+    "k_aligned_alloc": {"index": 1},
+    "k_heap_alloc": {"index": 1},
+    "k_heap_aligned_alloc": {"index": 2},
+    # ── ESP-IDF ─────────────────────────────────────────────────────────
+    "heap_caps_malloc": {"index": 0},
+    "heap_caps_calloc": {"product": [0, 1]},
+    "heap_caps_realloc": {"index": 1},
+    "heap_caps_aligned_alloc": {"index": 1},
+    "multi_heap_malloc": {"index": 1},
+    # ── LiteOS ──────────────────────────────────────────────────────────
+    "LOS_MemAlloc": {"index": 1},
+    "LOS_MemAllocAlign": {"index": 1},
+    "LOS_MemRealloc": {"index": 2},
+    # ── ThreadX / Azure RTOS ────────────────────────────────────────────
+    "tx_byte_allocate": {"index": 2},
+    "_tx_byte_allocate": {"index": 2},
+    "_txe_byte_allocate": {"index": 2},
+    # ── VxWorks ─────────────────────────────────────────────────────────
+    "cacheDmaMalloc": {"index": 0},
+    "memPartAlloc": {"index": 1},
+    "memPartAlignedAlloc": {"index": 1},
+    # ── NuttX (real functions, not macros) ──────────────────────────────
+    "kmm_malloc": {"index": 0},
+    "kmm_zalloc": {"index": 0},
+    "kmm_calloc": {"product": [0, 1]},
+    "mm_malloc": {"index": 1},
+    "mm_calloc": {"product": [1, 2]},
+    # ── glib ────────────────────────────────────────────────────────────
+    "g_malloc": {"index": 0},
+    "g_malloc0": {"index": 0},
+    "g_try_malloc": {"index": 0},
+    "g_try_malloc0": {"index": 0},
+    "g_malloc_n": {"product": [0, 1]},
+    "g_malloc0_n": {"product": [0, 1]},
+    "g_realloc": {"index": 1},
+    "g_slice_alloc": {"index": 0},
+    "g_slice_alloc0": {"index": 0},
+    "g_memdup2": {"index": 1},
+    # ── jemalloc ────────────────────────────────────────────────────────
+    "je_malloc": {"index": 0},
+    "je_calloc": {"product": [0, 1]},
+    "je_aligned_alloc": {"index": 1},
+    "mallocx": {"index": 0},
+    "rallocx": {"index": 1},
+    # ── tcmalloc (gperftools) ───────────────────────────────────────────
+    "tc_malloc": {"index": 0},
+    "tc_calloc": {"product": [0, 1]},
+    "tc_memalign": {"index": 1},
+    # ── Windows user mode ───────────────────────────────────────────────
+    "HeapAlloc": {"index": 2},
+    "RtlAllocateHeap": {"index": 2},
+    "VirtualAlloc": {"index": 1},
+    "VirtualAllocEx": {"index": 2},
+    "LocalAlloc": {"index": 1},
+    "GlobalAlloc": {"index": 1},
+    "CoTaskMemAlloc": {"index": 0},
+    "_aligned_malloc": {"index": 0},
+    # ── Windows kernel ──────────────────────────────────────────────────
+    "ExAllocatePoolWithTag": {"index": 1},
+    "ExAllocatePool2": {"index": 1},
+    "ExAllocatePool3": {"index": 1},
+    "MmAllocateContiguousMemory": {"index": 0},
+    "IoAllocateMdl": {"index": 1},
+    # ── Apple / macOS / XNU ─────────────────────────────────────────────
+    "vm_allocate": {"index": 2},
+    "mach_vm_allocate": {"index": 2},
+    "CFAllocatorAllocate": {"index": 1},
+    "malloc_zone_malloc": {"index": 1},
+    "malloc_zone_calloc": {"product": [1, 2]},
+    "IOMalloc": {"index": 0},
+    "IOMallocAligned": {"index": 0},
+    # ── C++ mangled names (Itanium ABI) ─────────────────────────────────
+    "_Znwm": {"index": 0},
+    "_Znam": {"index": 0},
+    "_Znwj": {"index": 0},
+    "_Znaj": {"index": 0},
+    # ── Rust ────────────────────────────────────────────────────────────
+    "__rust_alloc": {"index": 0},
+    "__rust_alloc_zeroed": {"index": 0},
+    # ── OpenSSL ─────────────────────────────────────────────────────────
+    "CRYPTO_malloc": {"index": 0},
+    "CRYPTO_zalloc": {"index": 0},
+    # ── SQLite ──────────────────────────────────────────────────────────
+    "sqlite3_malloc": {"index": 0},
+    "sqlite3_malloc64": {"index": 0},
 }
 
 

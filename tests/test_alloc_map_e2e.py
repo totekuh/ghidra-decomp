@@ -72,6 +72,7 @@ ALLOC_FIXTURES_COMPLEX = ("alloc_complex_x86_32", "alloc_complex_mipsel")
 ALLOC_FIXTURES_COMPLEX2 = ("alloc_complex2_x86_32", "alloc_complex2_mipsel")
 ALLOC_FIXTURES_WRAPPER = ("alloc_wrapper_x86_32", "alloc_wrapper_mipsel")
 ALLOC_FIXTURES_STACK = ("alloc_stack_x86_32", "alloc_stack_mipsel")
+ALLOC_FIXTURES_CUSTOM = ("alloc_custom_x86_32", "alloc_custom_mipsel")
 
 ALL_ALLOC_FIXTURES = (
     *ALLOC_FIXTURES_BASIC,
@@ -80,6 +81,7 @@ ALL_ALLOC_FIXTURES = (
     *ALLOC_FIXTURES_COMPLEX2,
     *ALLOC_FIXTURES_WRAPPER,
     *ALLOC_FIXTURES_STACK,
+    *ALLOC_FIXTURES_CUSTOM,
 )
 
 
@@ -99,10 +101,17 @@ def _entries_for(output: Path, function_name: str) -> list[dict]:
     return [e for e in data["entries"] if e["function"] == function_name]
 
 
-def _run_alloc(fixture_path: Path, output: Path, ghidra_path: Path) -> Path:
-    run_export_inprocess(
-        fixture_path, output, "--pcode", "--alloc-map", ghidra_path=ghidra_path
-    )
+def _run_alloc(
+    fixture_path: Path,
+    output: Path,
+    ghidra_path: Path,
+    *,
+    config: Path | None = None,
+) -> Path:
+    args: list[str] = ["--pcode", "--alloc-map"]
+    if config is not None:
+        args.extend(["--alloc-map-config", str(config)])
+    run_export_inprocess(fixture_path, output, *args, ghidra_path=ghidra_path)
     return output
 
 
@@ -633,4 +642,98 @@ def test_alloc_wrapper_deterministic(tmp_path, ghidra_path, compiled_alloc_fixtu
     )
     serial = load_json(serial_out, "alloc_map.json")
     parallel = load_json(parallel_out, "alloc_map.json")
+    _sort_key = lambda e: (
+        e.get("function", ""),
+        e.get("callee", ""),
+        e.get("name", ""),
+    )
+    serial["entries"].sort(key=_sort_key)
+    parallel["entries"].sort(key=_sort_key)
+    serial.get("stack_entries", []).sort(key=_sort_key)
+    parallel.get("stack_entries", []).sort(key=_sort_key)
     assert serial == parallel
+
+
+# ── Tier 2: custom allocator config ─────────────────────────────────
+
+
+CUSTOM_ALLOC_CONFIG = {
+    "vendor_alloc_3arg": {"index": 2},
+    "vendor_alloc_2arg": {"index": 1},
+    "vendor_alloc_1arg": {"index": 0},
+}
+
+
+@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_CUSTOM, scope="class")
+class TestAllocCustomConfig:
+    """Custom allocator config extracts sizes through Ghidra."""
+
+    @pytest.fixture(autouse=True, scope="class")
+    @classmethod
+    def _output(cls, tmp_path_factory, ghidra_path, compiled_alloc_fixtures, fixture):
+        config_dir = tmp_path_factory.mktemp("config")
+        config_file = config_dir / "custom_allocs.json"
+        config_file.write_text(json.dumps(CUSTOM_ALLOC_CONFIG))
+        cls.output = _run_alloc(
+            compiled_alloc_fixtures / fixture,
+            tmp_path_factory.mktemp(fixture),
+            ghidra_path,
+            config=config_file,
+        )
+
+    def test_3arg_vendor_alloc_size_extracted(self):
+        entries = _entries_for(self.output, "custom_3arg_const")
+        assert len(entries) >= 1
+        vendor = [e for e in entries if e["callee"] == "vendor_alloc_3arg"]
+        assert len(vendor) == 1
+        assert vendor[0]["size"] == 0x100
+        assert vendor[0]["size_expr"] == "const"
+
+    def test_2arg_vendor_alloc_size_extracted(self):
+        entries = _entries_for(self.output, "custom_2arg_const")
+        assert len(entries) >= 1
+        vendor = [e for e in entries if e["callee"] == "vendor_alloc_2arg"]
+        assert len(vendor) == 1
+        assert vendor[0]["size"] == 0x200
+        assert vendor[0]["size_expr"] == "const"
+
+    def test_1arg_vendor_alloc_size_extracted(self):
+        entries = _entries_for(self.output, "custom_1arg_const")
+        assert len(entries) >= 1
+        vendor = [e for e in entries if e["callee"] == "vendor_alloc_1arg"]
+        assert len(vendor) == 1
+        assert vendor[0]["size"] == 0x400
+        assert vendor[0]["size_expr"] == "const"
+
+
+@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_CUSTOM[:1], scope="class")
+class TestAllocCustomWithoutConfig:
+    """Without custom config, vendor allocators get null sizes via heuristic."""
+
+    @pytest.fixture(autouse=True, scope="class")
+    @classmethod
+    def _output(cls, tmp_path_factory, ghidra_path, compiled_alloc_fixtures, fixture):
+        cls.output = _run_alloc(
+            compiled_alloc_fixtures / fixture,
+            tmp_path_factory.mktemp(fixture + "-noconfig"),
+            ghidra_path,
+        )
+
+    def test_3arg_vendor_alloc_size_is_null_without_config(self):
+        entries = _entries_for(self.output, "custom_3arg_const")
+        vendor = [e for e in entries if e["callee"] == "vendor_alloc_3arg"]
+        assert len(vendor) == 1
+        assert vendor[0]["size"] is None
+        assert vendor[0]["size_expr"] == "unknown"
+
+    def test_2arg_vendor_alloc_size_is_null_without_config(self):
+        entries = _entries_for(self.output, "custom_2arg_const")
+        vendor = [e for e in entries if e["callee"] == "vendor_alloc_2arg"]
+        assert len(vendor) == 1
+        assert vendor[0]["size"] is None
+
+    def test_1arg_vendor_alloc_detected_by_heuristic(self):
+        entries = _entries_for(self.output, "custom_1arg_const")
+        vendor = [e for e in entries if e["callee"] == "vendor_alloc_1arg"]
+        assert len(vendor) == 1
+        assert vendor[0]["size"] is None

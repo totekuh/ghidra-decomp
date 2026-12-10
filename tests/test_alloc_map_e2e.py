@@ -14,30 +14,21 @@ from pathlib import Path
 
 import pytest
 from conftest import (
-    FIXTURES,
     build_crossbuild_fixtures,
     load_json,
     require_docker,
-    require_ghidra,
     run_export,
 )
 
-
-@pytest.fixture(scope="module")
-def ghidra_path() -> Path:
-    return require_ghidra()
+pytestmark = pytest.mark.e2e
 
 
 # ── Tier 1: structural tests on the sample binary ─────────────────────
 
 
 @pytest.fixture(scope="module")
-def alloc_corpus(tmp_path_factory, ghidra_path) -> Path:
-    output = tmp_path_factory.mktemp("alloc") / "corpus"
-    run_export(
-        FIXTURES / "sample", output, "--pcode", "--alloc-map", ghidra_path=ghidra_path
-    )
-    return output
+def alloc_corpus(sample_struct_map) -> Path:
+    return sample_struct_map
 
 
 def test_alloc_map_is_produced(alloc_corpus):

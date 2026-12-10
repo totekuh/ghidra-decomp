@@ -9,6 +9,8 @@ from conftest import FIXTURES, load_json, require_ghidra, run_export, sha256_of
 
 from ghidra_decomp.artifacts import build_fingerprint
 
+pytestmark = pytest.mark.e2e
+
 MARKER = "ghidra-decomp multiarch fixture"
 EXPECTED_FUNCTIONS = {
     "dispatch",

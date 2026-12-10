@@ -8,6 +8,8 @@ and _successful_records come from conftest.
 import pytest
 from conftest import FIXTURES, _read_pseudocode, _successful_records, run_export
 
+pytestmark = pytest.mark.e2e
+
 POLISH_ARCHITECTURES = [
     ("polish_x86_32", "x86:LE:32:default", "gcc"),
     ("polish_mipsel", "MIPS:LE:32:default", "default"),

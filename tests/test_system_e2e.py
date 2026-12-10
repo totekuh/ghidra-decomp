@@ -10,6 +10,8 @@ from conftest import require_ghidra, run_export, sha256_of
 
 from ghidra_decomp.artifacts import SCHEMA_VERSION
 
+pytestmark = pytest.mark.e2e
+
 
 @pytest.fixture(scope="module")
 def system_decomp(tmp_path_factory):

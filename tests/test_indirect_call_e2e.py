@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 from conftest import FIXTURES, load_json, require_ghidra, run_export
 
+pytestmark = pytest.mark.e2e
+
 FIXTURE = FIXTURES / "callgraph_indirect_x86_64"
 BLIT_FUNCTIONS = {"op_add", "op_sub", "op_mul"}
 

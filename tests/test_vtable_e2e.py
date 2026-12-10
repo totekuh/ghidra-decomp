@@ -8,6 +8,8 @@ dispatch into arrow syntax. Shared fixtures and helpers come from conftest.
 import pytest
 from conftest import FIXTURES, _read_pseudocode, _successful_records, run_export
 
+pytestmark = pytest.mark.e2e
+
 
 class TestVtableSynthesisRealBinary:
     """Decompile a stripped C++ binary where Ghidra emits double-deref vtable

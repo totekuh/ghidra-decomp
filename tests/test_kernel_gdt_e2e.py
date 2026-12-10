@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 from conftest import require_ghidra
 
+pytestmark = pytest.mark.e2e
+
 # ── Skip guards ───────────────────────────────────────────────────────
 
 

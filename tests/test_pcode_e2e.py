@@ -28,6 +28,8 @@ from conftest import (
     sha256_of,
 )
 
+pytestmark = pytest.mark.e2e
+
 GOLDEN_FUNCTION = "RTMPDeFragmentDataFrame"
 GOLDEN_ENV = "GHIDRA_DECOMP_GOLDEN_KO"
 GOLDEN_FALLBACK = Path("/home/witchtape/projects/sem-boundcheck/data/mt_wifi.ko")
@@ -39,10 +41,8 @@ def ghidra_path() -> Path:
 
 
 @pytest.fixture(scope="module")
-def pcode_corpus(tmp_path_factory, ghidra_path) -> Path:
-    output = tmp_path_factory.mktemp("pcode") / "corpus"
-    run_export(FIXTURES / "sample", output, "--pcode", ghidra_path=ghidra_path)
-    return output
+def pcode_corpus(sample_struct_map) -> Path:
+    return sample_struct_map
 
 
 def _pcode_records(output: Path) -> list[dict]:

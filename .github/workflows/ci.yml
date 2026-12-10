@@ -37,30 +37,6 @@ jobs:
       - run: pip install click mypy
       - run: mypy src/ghidra_decomp/
 
-  test:
-    needs: [lint, typecheck]
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.10", "3.12", "3.13"]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-          cache: 'pip'
-      - run: pip install . pytest
-      - name: Test fixture checksums and provenance without Ghidra
-        run: pytest tests/test_multiarch_e2e.py::test_checked_in_fixture_hashes_and_provenance
-      - run: >
-          pytest tests/test_artifacts.py
-          tests/test_decompiler_helpers.py tests/test_filters.py
-          tests/test_parallel.py tests/test_callgraph_rendering.py
-          tests/test_alloc_map.py tests/test_pcode.py
-          tests/test_struct_map.py tests/test_kernel_gdt.py
-          tests/test_json_output.py tests/test_pdb.py
-          tests/test_polish.py
-
   coverage:
     needs: [lint, typecheck]
     runs-on: ubuntu-latest
@@ -74,6 +50,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: 'pip'
       - run: pip install . pytest pytest-cov
+      - name: Test fixture checksums and provenance without Ghidra
+        run: pytest tests/test_multiarch_e2e.py::test_checked_in_fixture_hashes_and_provenance
       - run: >
           pytest --cov=ghidra_decomp --cov-report=term-missing --cov-fail-under=80
           tests/test_artifacts.py
@@ -138,19 +116,17 @@ jobs:
         env:
           GHIDRA_INSTALL_DIR: /opt/ghidra
         run: >
-          pytest tests/ -v
-          --ignore=tests/test_polish.py
+          pytest tests/ -v -m e2e
           -x
 
   gate:
-    needs: [test, coverage, e2e]
+    needs: [coverage, e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Check results
         run: |
-          if [ "${{ needs.test.result }}" != "success" ] || \
-             [ "${{ needs.coverage.result }}" != "success" ] || \
+          if [ "${{ needs.coverage.result }}" != "success" ] || \
              [ "${{ needs.e2e.result }}" != "success" ]; then
             echo "One or more test jobs failed"
             exit 1

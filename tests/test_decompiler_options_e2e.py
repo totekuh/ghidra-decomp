@@ -10,6 +10,8 @@ import json
 import pytest
 from conftest import FIXTURES, _successful_records, run_export
 
+pytestmark = pytest.mark.e2e
+
 
 class TestMaxPayloadLimit:
     """Decompile a binary with a tiny and a default decompiler payload cap,

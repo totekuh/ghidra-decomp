@@ -11,6 +11,8 @@ import sys
 import pytest
 from conftest import FIXTURES, run_export
 
+pytestmark = pytest.mark.e2e
+
 SAMPLE_BIN = FIXTURES / "sample"
 
 # Known functions compiled into the test binary

@@ -18,6 +18,8 @@ from conftest import (
     run_export,
 )
 
+pytestmark = pytest.mark.e2e
+
 
 @pytest.fixture(scope="module")
 def ghidra_path() -> Path:
@@ -28,15 +30,8 @@ def ghidra_path() -> Path:
 
 
 @pytest.fixture(scope="module")
-def struct_corpus(tmp_path_factory, ghidra_path) -> Path:
-    output = tmp_path_factory.mktemp("struct") / "corpus"
-    run_export(
-        FIXTURES / "sample",
-        output,
-        "--struct-map",
-        ghidra_path=ghidra_path,
-    )
-    return output
+def struct_corpus(sample_struct_map) -> Path:
+    return sample_struct_map
 
 
 def test_struct_map_is_produced(struct_corpus):

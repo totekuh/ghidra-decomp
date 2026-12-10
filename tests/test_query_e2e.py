@@ -22,6 +22,8 @@ from conftest import FIXTURES, require_ghidra
 from ghidra_decomp.cli import query
 from ghidra_decomp.decompiler import decompile_binary
 
+pytestmark = pytest.mark.e2e
+
 
 @pytest.fixture(scope="module", params=["callgraph_x86_64", "callgraph_x86_32"])
 def export_dir(request, tmp_path_factory) -> Path:

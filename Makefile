@@ -27,7 +27,7 @@ lint:
 	pipx run ruff format --check src/ tests/
 
 e2e:
-	GHIDRA_INSTALL_DIR=$(GHIDRA_INSTALL_DIR) $(VENV_PY) -m pytest tests/ -v --ignore=tests/test_polish.py
+	GHIDRA_INSTALL_DIR=$(GHIDRA_INSTALL_DIR) $(VENV_PY) -m pytest tests/ -v -m e2e
 
 help:
 	@echo "make install    pipx install --force . (+ pytest, pytest-cov in venv)"

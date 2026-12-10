@@ -50,6 +50,9 @@ Issues = "https://github.com/totekuh/ghidra-decomp/issues"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+    "e2e: end-to-end tests requiring Ghidra (and optionally Docker)",
+]
 
 [tool.coverage.run]
 source = ["ghidra_decomp"]

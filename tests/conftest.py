@@ -68,6 +68,22 @@ def ghidra_path() -> Path:
     return require_ghidra()
 
 
+@pytest.fixture(scope="session")
+def sample_struct_map(tmp_path_factory) -> Path:
+    """Decompile the sample binary once with all flags for the session."""
+    ghidra = require_ghidra()
+    output = tmp_path_factory.mktemp("sample-struct-map") / "corpus"
+    run_export(
+        FIXTURES / "sample",
+        output,
+        "--pcode",
+        "--alloc-map",
+        "--struct-map",
+        ghidra_path=ghidra,
+    )
+    return output
+
+
 def _load_functions_index(output: Path) -> list[dict]:
     functions_json = output / "functions.json"
     return json.loads(functions_json.read_text(encoding="utf-8"))

@@ -18,6 +18,8 @@ from conftest import (
     sha256_of,
 )
 
+pytestmark = pytest.mark.e2e
+
 FIXTURE = "multiarch_x86_32"
 LANGUAGE = "x86:LE:32:default"
 COMPILER = "gcc"

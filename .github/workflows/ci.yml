@@ -111,12 +111,13 @@ jobs:
           make prepare
           touch .prepared
 
-      - run: pip install . pytest
+      - run: pip install . pytest pytest-xdist
       - name: E2E tests
         env:
           GHIDRA_INSTALL_DIR: /opt/ghidra
         run: >
           pytest tests/ -v -m e2e
+          --dist loadfile -n auto
           -x
 
   gate:

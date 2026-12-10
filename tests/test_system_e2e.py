@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from conftest import require_ghidra, run_export, sha256_of
+from conftest import require_ghidra, run_export_inprocess, sha256_of
 
 from ghidra_decomp.artifacts import SCHEMA_VERSION
 
@@ -23,14 +23,13 @@ def system_decomp(tmp_path_factory):
     binary = Path(binary_name).resolve()
     ghidra_path = require_ghidra()
     output = tmp_path_factory.mktemp("system_decomp")
-    run_export(
+    run_export_inprocess(
         binary,
         output,
         "--combined",
         "--timeout",
         "30",
         ghidra_path=ghidra_path,
-        timeout=600,
     )
     return binary, output
 

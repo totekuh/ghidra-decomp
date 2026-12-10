@@ -15,6 +15,7 @@ from conftest import (
     load_json,
     require_ghidra,
     run_export,
+    run_export_inprocess,
     sha256_of,
 )
 
@@ -32,7 +33,7 @@ def ghidra_path() -> Path:
 
 
 def _export(binary, output, ghidra_path, *extra):
-    return run_export(binary, output, *SPEC, *extra, ghidra_path=ghidra_path)
+    run_export_inprocess(binary, output, *SPEC, *extra, ghidra_path=ghidra_path)
 
 
 def _index_hashes(output: Path) -> dict[str, str]:
@@ -158,7 +159,7 @@ def test_resume_ignores_a_corpus_describing_another_binary(tmp_path, ghidra_path
     _export(FIXTURES / FIXTURE, output, ghidra_path)
 
     other = FIXTURES / "multiarch_aarch64"
-    run_export(
+    run_export_inprocess(
         other,
         output,
         "--language",
@@ -441,7 +442,9 @@ def test_max_ram_percent_produces_valid_output(tmp_path, ghidra_path):
 def test_print_jvm_flags_prints_flag_info(tmp_path, ghidra_path):
     output = tmp_path / "corpus"
 
-    result = _export(FIXTURES / FIXTURE, output, ghidra_path, "--print-jvm-flags")
+    result = run_export(
+        FIXTURES / FIXTURE, output, *SPEC, "--print-jvm-flags", ghidra_path=ghidra_path
+    )
 
     combined = result.stdout + result.stderr
     assert "MaxRAMPercentage" in combined or "PrintFlagsFinal" in combined
@@ -653,13 +656,14 @@ def test_condense_threshold_triggers(tmp_path, ghidra_path):
 def test_reachable_known_functions(tmp_path, ghidra_path):
     output = tmp_path / "corpus"
 
-    result = _export(
+    result = run_export(
         FIXTURES / FIXTURE,
         output,
-        ghidra_path,
+        *SPEC,
         "--reachable",
         "entry",
         "rotate_mix",
+        ghidra_path=ghidra_path,
     )
 
     combined = result.stdout + result.stderr

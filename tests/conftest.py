@@ -8,8 +8,10 @@ is made once.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -73,11 +75,9 @@ def sample_struct_map(tmp_path_factory) -> Path:
     """Decompile the sample binary once with all flags for the session."""
     ghidra = require_ghidra()
     output = tmp_path_factory.mktemp("sample-struct-map") / "corpus"
-    run_export(
+    run_export_inprocess(
         FIXTURES / "sample",
         output,
-        "--pcode",
-        "--alloc-map",
         "--struct-map",
         ghidra_path=ghidra,
     )
@@ -127,6 +127,86 @@ def run_export(
             f"export failed:\nstdout: {result.stdout}\nstderr: {result.stderr}"
         )
     return result
+
+
+_BOOL_FLAGS = {
+    "--combined": "combined",
+    "--pcode": "pcode",
+    "--resume": "resume",
+    "--gzf": "gzf",
+    "--verbose-analysis": "verbose_analysis",
+    "--mermaid": "mermaid",
+    "--print-jvm-flags": "print_jvm_flags",
+    "--cpp-export": "cpp_export",
+    "--no-polish": "polish",
+    "--aggressive": "aggressive",
+    "--alloc-map": "alloc_map",
+    "--struct-map": "struct_map",
+}
+
+_VALUE_FLAGS = {
+    "--base-addr": ("base_addr", str),
+    "--language": ("language", str),
+    "--compiler": ("compiler", str),
+    "--entry": ("entry", str),
+    "--workers": ("workers", int),
+    "--include": ("include", str),
+    "--exclude": ("exclude", str),
+    "--function": ("function", str),
+    "--gdt": ("gdt", str),
+    "--pdb": ("pdb", str),
+    "--semgrep-config": ("semgrep_config", str),
+    "--max-ram-percent": ("max_ram_percent", float),
+    "--callgraph-depth": ("callgraph_depth", int),
+    "--condense-threshold": ("condense_threshold", int),
+    "--max-payload-mb": ("max_payload_mb", int),
+    "--alloc-map-config": ("alloc_map_config", Path),
+    "--timeout": ("timeout", int),
+}
+
+_TUPLE_PARAMS = {"include", "exclude", "function", "gdt"}
+
+
+def _parse_cli_flags(args: tuple[str, ...]) -> dict:
+    kwargs: dict = {}
+    it = iter(args)
+    for flag in it:
+        if flag in _BOOL_FLAGS:
+            key = _BOOL_FLAGS[flag]
+            kwargs[key] = flag != "--no-polish"
+        elif flag == "--reachable":
+            kwargs["reachable"] = (next(it), next(it))
+        elif flag in _VALUE_FLAGS:
+            param, convert = _VALUE_FLAGS[flag]
+            value = convert(next(it))
+            if param in _TUPLE_PARAMS:
+                existing = kwargs.get(param, ())
+                kwargs[param] = (*existing, value)
+            else:
+                kwargs[param] = value
+        else:
+            raise ValueError(f"unknown flag for in-process export: {flag}")
+    return kwargs
+
+
+def run_export_inprocess(
+    binary: Path,
+    output: Path,
+    *extra: str,
+    ghidra_path: Path | None = None,
+    timeout: int = 60,
+) -> None:
+    """Call decompile_binary in-process, reusing the running JVM."""
+    from ghidra_decomp.decompiler import decompile_binary
+
+    kwargs = _parse_cli_flags(extra)
+    if kwargs.get("struct_map"):
+        kwargs["alloc_map"] = True
+    if kwargs.get("alloc_map"):
+        kwargs["pcode"] = True
+    kwargs.setdefault("timeout", timeout)
+    with contextlib.redirect_stdout(io.StringIO()):
+        decompile_binary(binary, output, ghidra_path=ghidra_path, **kwargs)
 
 
 def assert_sidecar_matches_record(output: Path, record: dict) -> None:

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import FIXTURES, load_json, require_ghidra, run_export
+from conftest import FIXTURES, load_json, require_ghidra, run_export_inprocess
 
 pytestmark = pytest.mark.e2e
 
@@ -22,7 +22,7 @@ def ghidra_path() -> Path:
 @pytest.fixture(scope="module")
 def decomp_output(tmp_path_factory, ghidra_path):
     output = tmp_path_factory.mktemp("indirect_call")
-    run_export(
+    run_export_inprocess(
         FIXTURE,
         output,
         "--language",

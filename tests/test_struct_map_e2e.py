@@ -15,7 +15,7 @@ from conftest import (
     FIXTURES,
     load_json,
     require_ghidra,
-    run_export,
+    run_export_inprocess,
 )
 
 pytestmark = pytest.mark.e2e
@@ -126,7 +126,7 @@ def struct_gdt_corpus(tmp_path_factory, ghidra_path) -> Path:
     if not GDT_ARCHIVE.is_file():
         pytest.skip(f"the Ghidra installation has no {GDT_ARCHIVE.name}")
     output = tmp_path_factory.mktemp("struct_gdt") / "corpus"
-    run_export(
+    run_export_inprocess(
         FIXTURES / "sample",
         output,
         "--struct-map",
@@ -159,7 +159,7 @@ def test_struct_map_deterministic_across_workers(tmp_path, ghidra_path):
     binary = FIXTURES / "sample"
     serial_out = tmp_path / "serial"
     parallel_out = tmp_path / "parallel"
-    run_export(
+    run_export_inprocess(
         binary,
         serial_out,
         "--struct-map",
@@ -167,7 +167,7 @@ def test_struct_map_deterministic_across_workers(tmp_path, ghidra_path):
         "1",
         ghidra_path=ghidra_path,
     )
-    run_export(
+    run_export_inprocess(
         binary,
         parallel_out,
         "--struct-map",

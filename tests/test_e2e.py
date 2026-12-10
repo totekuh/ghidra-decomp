@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 import pytest
-from conftest import FIXTURES, run_export
+from conftest import FIXTURES, run_export, run_export_inprocess
 
 pytestmark = pytest.mark.e2e
 
@@ -32,7 +32,7 @@ KNOWN_FUNCTIONS = {
 def decomp_output(tmp_path_factory):
     """Run ghidra-decomp once and return the output directory."""
     out = tmp_path_factory.mktemp("decomp_output")
-    run_export(SAMPLE_BIN, out, "--combined")
+    run_export_inprocess(SAMPLE_BIN, out, "--combined")
     return out
 
 

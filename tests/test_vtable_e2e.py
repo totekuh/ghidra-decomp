@@ -6,7 +6,12 @@ dispatch into arrow syntax. Shared fixtures and helpers come from conftest.
 """
 
 import pytest
-from conftest import FIXTURES, _read_pseudocode, _successful_records, run_export
+from conftest import (
+    FIXTURES,
+    _read_pseudocode,
+    _successful_records,
+    run_export_inprocess,
+)
 
 pytestmark = pytest.mark.e2e
 
@@ -27,7 +32,7 @@ class TestVtableSynthesisRealBinary:
             pytest.skip(f"fixture {cls.BINARY} not present")
         pol_output = tmp_path_factory.mktemp("vtable_polished")
         raw_output = tmp_path_factory.mktemp("vtable_raw")
-        run_export(
+        run_export_inprocess(
             binary,
             pol_output,
             "--language",
@@ -37,9 +42,8 @@ class TestVtableSynthesisRealBinary:
             "--timeout",
             "60",
             ghidra_path=ghidra_path,
-            timeout=600,
         )
-        run_export(
+        run_export_inprocess(
             binary,
             raw_output,
             "--language",
@@ -50,7 +54,6 @@ class TestVtableSynthesisRealBinary:
             "60",
             "--no-polish",
             ghidra_path=ghidra_path,
-            timeout=600,
         )
         return pol_output, raw_output
 

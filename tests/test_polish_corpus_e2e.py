@@ -6,7 +6,12 @@ and _successful_records come from conftest.
 """
 
 import pytest
-from conftest import FIXTURES, _read_pseudocode, _successful_records, run_export
+from conftest import (
+    FIXTURES,
+    _read_pseudocode,
+    _successful_records,
+    run_export_inprocess,
+)
 
 pytestmark = pytest.mark.e2e
 
@@ -29,7 +34,7 @@ def corpus_pair(request, tmp_path_factory, ghidra_path):
         pytest.skip(f"fixture {name} not built (run build_polish.sh)")
     pol_output = tmp_path_factory.mktemp(f"{name}_polished")
     raw_output = tmp_path_factory.mktemp(f"{name}_raw")
-    run_export(
+    run_export_inprocess(
         binary,
         pol_output,
         "--language",
@@ -39,9 +44,8 @@ def corpus_pair(request, tmp_path_factory, ghidra_path):
         "--timeout",
         "60",
         ghidra_path=ghidra_path,
-        timeout=600,
     )
-    run_export(
+    run_export_inprocess(
         binary,
         raw_output,
         "--language",
@@ -52,7 +56,6 @@ def corpus_pair(request, tmp_path_factory, ghidra_path):
         "60",
         "--no-polish",
         ghidra_path=ghidra_path,
-        timeout=600,
     )
     return name, pol_output, raw_output
 

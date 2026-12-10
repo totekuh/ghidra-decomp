@@ -5,7 +5,13 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import FIXTURES, load_json, require_ghidra, run_export, sha256_of
+from conftest import (
+    FIXTURES,
+    load_json,
+    require_ghidra,
+    run_export_inprocess,
+    sha256_of,
+)
 
 from ghidra_decomp.artifacts import build_fingerprint
 
@@ -120,7 +126,7 @@ def architecture_corpus(request, tmp_path_factory):
 
     binary = FIXTURES / fixture_name
     output = tmp_path_factory.mktemp(f"{fixture_name}_decomp")
-    run_export(
+    run_export_inprocess(
         binary,
         output,
         "--language",

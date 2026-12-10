@@ -8,7 +8,7 @@ come from conftest.
 import json
 
 import pytest
-from conftest import FIXTURES, _successful_records, run_export
+from conftest import FIXTURES, _successful_records, run_export_inprocess
 
 pytestmark = pytest.mark.e2e
 
@@ -34,7 +34,7 @@ class TestMaxPayloadLimit:
             pytest.skip(f"fixture {cls.BINARY} not present")
         low_output = tmp_path_factory.mktemp("payload_low")
         default_output = tmp_path_factory.mktemp("payload_default")
-        run_export(
+        run_export_inprocess(
             binary,
             low_output,
             "--language",
@@ -47,9 +47,8 @@ class TestMaxPayloadLimit:
             "--timeout",
             "60",
             ghidra_path=ghidra_path,
-            timeout=600,
         )
-        run_export(
+        run_export_inprocess(
             binary,
             default_output,
             "--language",
@@ -60,7 +59,6 @@ class TestMaxPayloadLimit:
             "--timeout",
             "60",
             ghidra_path=ghidra_path,
-            timeout=600,
         )
         return low_output, default_output
 

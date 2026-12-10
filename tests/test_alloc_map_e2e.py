@@ -17,7 +17,7 @@ from conftest import (
     build_crossbuild_fixtures,
     load_json,
     require_docker,
-    run_export,
+    run_export_inprocess,
 )
 
 pytestmark = pytest.mark.e2e
@@ -97,7 +97,9 @@ def _entries_for(output: Path, function_name: str) -> list[dict]:
 
 
 def _run_alloc(fixture_path: Path, output: Path, ghidra_path: Path) -> Path:
-    run_export(fixture_path, output, "--pcode", "--alloc-map", ghidra_path=ghidra_path)
+    run_export_inprocess(
+        fixture_path, output, "--pcode", "--alloc-map", ghidra_path=ghidra_path
+    )
     return output
 
 
@@ -402,7 +404,7 @@ def test_alloc_map_deterministic_across_workers(
     fixture = compiled_alloc_fixtures / "alloc_basic_x86_32"
     serial_out = tmp_path / "serial"
     parallel_out = tmp_path / "parallel"
-    run_export(
+    run_export_inprocess(
         fixture,
         serial_out,
         "--pcode",
@@ -411,7 +413,7 @@ def test_alloc_map_deterministic_across_workers(
         "1",
         ghidra_path=ghidra_path,
     )
-    run_export(
+    run_export_inprocess(
         fixture,
         parallel_out,
         "--pcode",
@@ -540,7 +542,7 @@ def test_alloc_wrapper_deterministic(tmp_path, ghidra_path, compiled_alloc_fixtu
     fixture = compiled_alloc_fixtures / "alloc_wrapper_x86_32"
     serial_out = tmp_path / "serial"
     parallel_out = tmp_path / "parallel"
-    run_export(
+    run_export_inprocess(
         fixture,
         serial_out,
         "--pcode",
@@ -549,7 +551,7 @@ def test_alloc_wrapper_deterministic(tmp_path, ghidra_path, compiled_alloc_fixtu
         "1",
         ghidra_path=ghidra_path,
     )
-    run_export(
+    run_export_inprocess(
         fixture,
         parallel_out,
         "--pcode",

@@ -24,7 +24,7 @@ from conftest import (
     load_json,
     require_docker,
     require_ghidra,
-    run_export,
+    run_export_inprocess,
     sha256_of,
 )
 
@@ -116,7 +116,7 @@ def test_pcode_def_use_and_cfg_are_consistent(pcode_corpus):
 def test_pcode_is_deterministic_across_worker_counts(tmp_path, ghidra_path):
     serial = tmp_path / "serial"
     parallel = tmp_path / "parallel"
-    run_export(
+    run_export_inprocess(
         FIXTURES / "sample",
         serial,
         "--pcode",
@@ -124,7 +124,7 @@ def test_pcode_is_deterministic_across_worker_counts(tmp_path, ghidra_path):
         "1",
         ghidra_path=ghidra_path,
     )
-    run_export(
+    run_export_inprocess(
         FIXTURES / "sample",
         parallel,
         "--pcode",
@@ -190,7 +190,7 @@ def test_owned_fixture_exposes_every_pcode_fact(
     and an open-coded copy loop. See tests/fixtures/pcode_test.c.
     """
     output = tmp_path / fixture
-    run_export(
+    run_export_inprocess(
         compiled_pcode_fixtures / fixture, output, "--pcode", ghidra_path=ghidra_path
     )
 
@@ -245,7 +245,7 @@ def test_callother_resolution_on_x86_fixture(
     """The x86 fixture's wide_store_sse uses movdqu; Ghidra should lift it as
     CALLOTHER and the serializer should resolve it to STORE."""
     output = tmp_path / "pcode_x86_32"
-    run_export(
+    run_export_inprocess(
         compiled_pcode_fixtures / "pcode_x86_32",
         output,
         "--pcode",
@@ -294,7 +294,7 @@ def test_existing_stores_not_false_resolved(
     """Native STORE ops (e.g. the copy loop in copy_bytes) must never carry the
     callother_resolved annotation — only resolved CALLOTHERs should."""
     output = tmp_path / fixture
-    run_export(
+    run_export_inprocess(
         compiled_pcode_fixtures / fixture,
         output,
         "--pcode",
@@ -338,7 +338,7 @@ def test_golden_overflow_facts_are_recoverable(tmp_path, ghidra_path):
     """
     binary = _golden_binary()
     output = tmp_path / "corpus"
-    run_export(
+    run_export_inprocess(
         binary,
         output,
         "--pcode",

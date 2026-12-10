@@ -796,3 +796,52 @@ def test_pdb_defaults_to_none_when_omitted(tmp_path, monkeypatch):
     result = CliRunner().invoke(main, [str(binary)])
     assert result.exit_code == 0
     assert received["pdb"] is None
+
+
+# ── CLI input validation ────────────────────────────────────────────────
+
+
+def test_entry_rejects_non_hex(tmp_path):
+    binary = tmp_path / "input.bin"
+    binary.write_bytes(b"input")
+    result = CliRunner().invoke(main, [str(binary), "--entry", "notahex"])
+    assert result.exit_code != 0
+
+
+def test_function_rejects_non_hex(tmp_path):
+    binary = tmp_path / "input.bin"
+    binary.write_bytes(b"input")
+    result = CliRunner().invoke(main, [str(binary), "--function", "xyz"])
+    assert result.exit_code != 0
+
+
+def test_include_rejects_bad_regex(tmp_path):
+    binary = tmp_path / "input.bin"
+    binary.write_bytes(b"input")
+    result = CliRunner().invoke(main, [str(binary), "--include", "[unclosed"])
+    assert result.exit_code != 0
+
+
+def test_exclude_rejects_bad_regex(tmp_path):
+    binary = tmp_path / "input.bin"
+    binary.write_bytes(b"input")
+    result = CliRunner().invoke(main, [str(binary), "--exclude", "(missing"])
+    assert result.exit_code != 0
+
+
+def test_max_depth_rejects_zero():
+    from ghidra_decomp.cli import query
+
+    result = CliRunner().invoke(
+        query, ["paths", "/nonexistent", "a", "b", "--max-depth", "0"]
+    )
+    assert result.exit_code != 0
+
+
+def test_max_depth_rejects_negative():
+    from ghidra_decomp.cli import query
+
+    result = CliRunner().invoke(
+        query, ["paths", "/nonexistent", "a", "b", "--max-depth", "-1"]
+    )
+    assert result.exit_code != 0

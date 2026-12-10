@@ -113,12 +113,15 @@ def _run_alloc(fixture_path: Path, output: Path, ghidra_path: Path) -> Path:
 # ── alloc_basic ───────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_BASIC)
+@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_BASIC, scope="class")
 class TestAllocBasic:
-    @pytest.fixture(autouse=True)
-    def _output(self, tmp_path, ghidra_path, compiled_alloc_fixtures, fixture):
-        self.output = _run_alloc(
-            compiled_alloc_fixtures / fixture, tmp_path / fixture, ghidra_path
+    @pytest.fixture(autouse=True, scope="class")
+    @classmethod
+    def _output(cls, tmp_path_factory, ghidra_path, compiled_alloc_fixtures, fixture):
+        cls.output = _run_alloc(
+            compiled_alloc_fixtures / fixture,
+            tmp_path_factory.mktemp(fixture),
+            ghidra_path,
         )
 
     def test_malloc_const_size(self):
@@ -171,12 +174,15 @@ class TestAllocBasic:
 # ── alloc_xfunc ───────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_XFUNC)
+@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_XFUNC, scope="class")
 class TestAllocXfunc:
-    @pytest.fixture(autouse=True)
-    def _output(self, tmp_path, ghidra_path, compiled_alloc_fixtures, fixture):
-        self.output = _run_alloc(
-            compiled_alloc_fixtures / fixture, tmp_path / fixture, ghidra_path
+    @pytest.fixture(autouse=True, scope="class")
+    @classmethod
+    def _output(cls, tmp_path_factory, ghidra_path, compiled_alloc_fixtures, fixture):
+        cls.output = _run_alloc(
+            compiled_alloc_fixtures / fixture,
+            tmp_path_factory.mktemp(fixture),
+            ghidra_path,
         )
 
     def test_field_store_pattern(self):
@@ -223,12 +229,15 @@ class TestAllocXfunc:
 # ── alloc_complex ─────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_COMPLEX)
+@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_COMPLEX, scope="class")
 class TestAllocComplex:
-    @pytest.fixture(autouse=True)
-    def _output(self, tmp_path, ghidra_path, compiled_alloc_fixtures, fixture):
-        self.output = _run_alloc(
-            compiled_alloc_fixtures / fixture, tmp_path / fixture, ghidra_path
+    @pytest.fixture(autouse=True, scope="class")
+    @classmethod
+    def _output(cls, tmp_path_factory, ghidra_path, compiled_alloc_fixtures, fixture):
+        cls.output = _run_alloc(
+            compiled_alloc_fixtures / fixture,
+            tmp_path_factory.mktemp(fixture),
+            ghidra_path,
         )
 
     def test_nested_field(self):
@@ -263,14 +272,17 @@ class TestAllocComplex:
 # ── alloc_complex2: edge cases ────────────────────────────────────────
 
 
-@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_COMPLEX2)
+@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_COMPLEX2, scope="class")
 class TestAllocComplex2Positive:
     """Positive edge cases: patterns that MUST produce alloc entries."""
 
-    @pytest.fixture(autouse=True)
-    def _output(self, tmp_path, ghidra_path, compiled_alloc_fixtures, fixture):
-        self.output = _run_alloc(
-            compiled_alloc_fixtures / fixture, tmp_path / fixture, ghidra_path
+    @pytest.fixture(autouse=True, scope="class")
+    @classmethod
+    def _output(cls, tmp_path_factory, ghidra_path, compiled_alloc_fixtures, fixture):
+        cls.output = _run_alloc(
+            compiled_alloc_fixtures / fixture,
+            tmp_path_factory.mktemp(fixture),
+            ghidra_path,
         )
 
     def test_deep_nested_3_levels(self):
@@ -346,14 +358,17 @@ class TestAllocComplex2Positive:
         )
 
 
-@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_COMPLEX2)
+@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_COMPLEX2, scope="class")
 class TestAllocComplex2Negative:
     """Negative cases: patterns that must NOT produce alloc entries."""
 
-    @pytest.fixture(autouse=True)
-    def _output(self, tmp_path, ghidra_path, compiled_alloc_fixtures, fixture):
-        self.output = _run_alloc(
-            compiled_alloc_fixtures / fixture, tmp_path / fixture, ghidra_path
+    @pytest.fixture(autouse=True, scope="class")
+    @classmethod
+    def _output(cls, tmp_path_factory, ghidra_path, compiled_alloc_fixtures, fixture):
+        cls.output = _run_alloc(
+            compiled_alloc_fixtures / fixture,
+            tmp_path_factory.mktemp(fixture),
+            ghidra_path,
         )
 
     def test_no_alloc_function_has_no_entries(self):
@@ -422,12 +437,15 @@ def test_alloc_map_deterministic_across_workers(
 # ── Tier 4: wrapper unwrapping ──────────────────────────────────────
 
 
-@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_WRAPPER)
+@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_WRAPPER, scope="class")
 class TestAllocWrapper:
-    @pytest.fixture(autouse=True)
-    def _output(self, tmp_path, ghidra_path, compiled_alloc_fixtures, fixture):
-        self.output = _run_alloc(
-            compiled_alloc_fixtures / fixture, tmp_path / fixture, ghidra_path
+    @pytest.fixture(autouse=True, scope="class")
+    @classmethod
+    def _output(cls, tmp_path_factory, ghidra_path, compiled_alloc_fixtures, fixture):
+        cls.output = _run_alloc(
+            compiled_alloc_fixtures / fixture,
+            tmp_path_factory.mktemp(fixture),
+            ghidra_path,
         )
 
     def test_simple_wrapper_const_size(self):

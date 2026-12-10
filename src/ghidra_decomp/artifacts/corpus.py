@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -12,6 +13,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 from .filesystem import (
     _try_atomic_exchange,
@@ -94,6 +97,7 @@ def _owned_complete_manifest(output: Path) -> bool:
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
+        logger.debug("failed to read or parse manifest.json", exc_info=True)
         return False
     return (
         isinstance(manifest, dict)
@@ -149,6 +153,7 @@ def _backup_generation(output: Path, backup: Path) -> int:
     try:
         return int(generation)
     except ValueError:
+        logger.debug("failed to parse backup generation number", exc_info=True)
         return -1
 
 
@@ -245,7 +250,7 @@ def publish_directory(
             try:
                 os.chown(staging, -1, expected.group)
             except PermissionError:
-                pass
+                logger.debug("failed to chown staging directory", exc_info=True)
 
         backup: Path | None = None
         if current.exists:
@@ -263,11 +268,17 @@ def publish_directory(
                 shutil.rmtree(staging)
                 fsync_directory(output.parent)
             except OSError:
+                logger.warning(
+                    "failed to remove staging directory after exchange", exc_info=True
+                )
                 try:
                     os.replace(staging, backup)
                     fsync_directory(output.parent)
                 except OSError:
-                    pass
+                    logger.warning(
+                        "failed to move staging to backup after exchange failure",
+                        exc_info=True,
+                    )
                 return backup
             return None
 
@@ -306,5 +317,6 @@ def publish_directory(
                 shutil.rmtree(backup)
                 fsync_directory(output.parent)
             except OSError:
+                logger.warning("failed to clean up backup directory", exc_info=True)
                 return backup
         return None

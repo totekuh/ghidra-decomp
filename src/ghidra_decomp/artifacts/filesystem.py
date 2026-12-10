@@ -7,12 +7,15 @@ import ctypes.util
 import errno
 import importlib
 import json
+import logging
 import os
 import tempfile
 from collections.abc import Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 def fsync_directory(path: Path) -> None:
@@ -75,7 +78,7 @@ def _resolve_renameat2():
         fn.restype = ctypes.c_int
         _renameat2_fn = fn
     except (OSError, AttributeError):
-        pass
+        logger.debug("renameat2 not available on this platform", exc_info=True)
 
 
 def _try_atomic_exchange(source: Path, target: Path) -> bool:

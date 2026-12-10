@@ -90,6 +90,7 @@ def _blocks(high_function, time_to_seq: dict[int, int]) -> list[dict[str, Any]]:
         try:
             return int(block.getIndex())
         except Exception:  # noqa: BLE001
+            _log.warning("failed to get block index", exc_info=True)
             return position if position is not None else -1
 
     serialized: list[dict[str, Any]] = []
@@ -184,8 +185,10 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
                         func = fm.getFunctionContaining(addr)
                     if func is not None:
                         callee_name = func.getName()
-            except Exception:  # noqa: BLE001, S110
-                pass
+            except Exception:  # noqa: BLE001
+                _log.warning(
+                    "failed to resolve callee address for CALL op", exc_info=True
+                )
         args = [_varnode_ref(vn, namer) for vn in inputs[1:]]
         arg_types: list[str | None] = []
         for vn in inputs[1:]:
@@ -304,6 +307,9 @@ def _scan_table_entries(mem, fm, base_int: int, stride: int, addr_factory):
         try:
             addr = addr_factory.getAddress(f"{offset:x}")
         except Exception:  # noqa: BLE001
+            _log.warning(
+                "failed to create address from offset %#x", offset, exc_info=True
+            )
             break
         value = _read_unsigned(mem, addr, stride)
         if value is None or value == 0:
@@ -314,6 +320,9 @@ def _scan_table_entries(mem, fm, base_int: int, stride: int, addr_factory):
         try:
             target_addr = addr_factory.getAddress(f"{value:x}")
         except Exception:  # noqa: BLE001
+            _log.warning(
+                "failed to create target address from value %#x", value, exc_info=True
+            )
             consecutive_gaps += 1
             if consecutive_gaps > _MAX_NULL_GAP:
                 break
@@ -380,8 +389,10 @@ def _resolve_indirect_calls(ops: list, program) -> list[dict[str, Any]]:
                             }
                         )
                     continue
-            except Exception:  # noqa: BLE001, S110
-                pass
+            except Exception:  # noqa: BLE001
+                _log.warning(
+                    "failed to resolve ram-space indirect call target", exc_info=True
+                )
 
         if mem is None or addr_factory is None:
             continue
@@ -410,7 +421,8 @@ def _resolve_indirect_calls(ops: list, program) -> list[dict[str, Any]]:
                         "indirect": True,
                     }
                 )
-        except Exception:  # noqa: BLE001, S112
+        except Exception:  # noqa: BLE001
+            _log.warning("failed to trace indirect call through table", exc_info=True)
             continue
     return out
 
@@ -470,7 +482,8 @@ def _rodata_reads(ops: list, program) -> list[dict[str, Any]]:
                     continue
                 seen.add(addr_str)
                 out.append({"addr": addr_str, "size": size, "value": value})
-            except Exception:  # noqa: BLE001, S112
+            except Exception:  # noqa: BLE001
+                _log.warning("failed to read rodata value from varnode", exc_info=True)
                 continue
     return out
 
@@ -484,6 +497,7 @@ def _read_unsigned(mem, addr, size: int) -> int | None:
         for i in range(size):
             raw[i] = mem.getByte(addr.add(i)) & 0xFF
     except Exception:  # noqa: BLE001
+        _log.warning("failed to read memory bytes at address", exc_info=True)
         return None
     big_endian = True
     try:
@@ -530,6 +544,9 @@ def _resolve_callother_stores(ops: list[dict[str, Any]], program) -> None:
     try:
         language = get_language()
     except Exception:  # noqa: BLE001
+        _log.warning(
+            "failed to get program language for CALLOTHER resolution", exc_info=True
+        )
         return
     get_userop_name = getattr(language, "getUserDefinedOpName", None)
     if get_userop_name is None:
@@ -548,7 +565,8 @@ def _resolve_callother_stores(ops: list[dict[str, Any]], program) -> None:
             continue
         try:
             userop_name = str(get_userop_name(userop_input["const"]))
-        except Exception:  # noqa: BLE001, S112
+        except Exception:  # noqa: BLE001
+            _log.warning("failed to get userop name for CALLOTHER op", exc_info=True)
             continue
         if userop_name.lower() not in _CALLOTHER_WRITE_OPS:
             continue
@@ -574,7 +592,9 @@ def _arch(program) -> str | None:
     try:
         return str(program.getLanguageID().toString())
     except Exception:  # noqa: BLE001
+        _log.debug("primary arch ID lookup failed, trying fallback", exc_info=True)
         try:
             return str(program.getLanguage().getLanguageID().toString())
         except Exception:  # noqa: BLE001
+            _log.warning("failed to determine program architecture", exc_info=True)
             return None

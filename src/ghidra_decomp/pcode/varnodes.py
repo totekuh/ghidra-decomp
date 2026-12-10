@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _CALL_OPS = frozenset({"CALL", "CALLIND"})
 CALL_OPS = _CALL_OPS
@@ -12,7 +15,8 @@ def _space_name(varnode) -> str:
     """Name the address space a varnode lives in (register/unique/stack/ram/const)."""
     try:
         return str(varnode.getAddress().getAddressSpace().getName())
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.warning("failed to resolve varnode address space name", exc_info=True)
         return "unknown"
 
 
@@ -75,8 +79,8 @@ def _varnode_ref(varnode, namer: _VarnodeNamer) -> dict[str, Any]:
     if space == "ram":
         try:
             ref["addr"] = str(varnode.getAddress().toString())
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except Exception:
+            logger.warning("failed to resolve varnode address string", exc_info=True)
     return ref
 
 
@@ -84,7 +88,10 @@ def _op_inputs(op) -> list:
     """Return an op's input varnodes in exact operand order."""
     try:
         return list(op.getInputs())
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.debug(
+            "list(op.getInputs()) failed, falling back to indexed access", exc_info=True
+        )
         return [op.getInput(i) for i in range(op.getNumInputs())]
 
 
@@ -126,7 +133,8 @@ def _array_extent(data_type) -> dict[str, int] | None:
         return None
     try:
         return {"elem_size": int(elem_len()), "count": int(num())}
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.warning("failed to extract array extent from data type", exc_info=True)
         return None
 
 
@@ -136,7 +144,8 @@ def _program_register(program, varnode) -> str | None:
         return None
     try:
         register = program.getRegister(varnode)
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.warning("failed to look up program register for varnode", exc_info=True)
         return None
     return register.getName() if register is not None else None
 
@@ -202,7 +211,8 @@ def _dwarf_param_types(func) -> dict[str, str]:
         return {}
     try:
         source = str(get_source())
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.warning("failed to get function source for DWARF params", exc_info=True)
         return {}
     if source.lower().replace("_", " ") not in _DEBUG_SOURCES:
         return {}
@@ -211,7 +221,8 @@ def _dwarf_param_types(func) -> dict[str, str]:
         return {}
     try:
         params = get_params()
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.warning("failed to get DWARF parameters", exc_info=True)
         return {}
     result: dict[str, str] = {}
     for p in params:
@@ -219,7 +230,8 @@ def _dwarf_param_types(func) -> dict[str, str]:
             dt = p.getDataType()
             if dt is not None:
                 result[p.getName()] = dt.getDisplayName()
-        except Exception:  # noqa: BLE001, S112
+        except Exception:
+            logger.warning("failed to extract DWARF parameter data type", exc_info=True)
             continue
     return result
 

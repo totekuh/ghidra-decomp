@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import click
+
+logger = logging.getLogger(__name__)
 
 
 def _build_vm_args(
@@ -207,6 +210,10 @@ def _apply_pdb(program, pdb_path: Path) -> None:
 
         PdbUniversalAnalyzer.setPdbFileOption(program, JavaFile(str(pdb_path)))
     except (ImportError, AttributeError):
+        logger.debug(
+            "PdbUniversalAnalyzer API not available, using file copy fallback",
+            exc_info=True,
+        )
         import shutil as _shutil
 
         snapshot_dir = Path(program.getExecutablePath()).parent

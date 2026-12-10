@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+
 from ghidra_decomp.decompiler.worker import _thunk_target
+
+logger = logging.getLogger(__name__)
 
 
 def _disassemble_function(program, func) -> str:
@@ -140,7 +144,8 @@ def _find_table_region(
     """
     try:
         slot_int = int(slot_addr.getOffset())
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.warning("failed to parse slot address offset", exc_info=True)
         return []
 
     # Cache: check if this slot falls within a known base
@@ -157,15 +162,18 @@ def _find_table_region(
             data_addr = data.getAddress()
             if data_addr is not None and int(data_addr.getOffset()) != slot_int:
                 base_addr = data_addr
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception:
+        logger.warning("failed to get data containing address", exc_info=True)
 
     # Layer 2: symbol containment
     if base_addr is None:
         block = memory.getBlock(slot_addr) if memory is not None else None
         try:
             block_start = int(block.getStart().getOffset()) if block else 0
-        except Exception:  # noqa: BLE001
+        except Exception:
+            logger.warning(
+                "failed to get block start offset for layer 2 scan", exc_info=True
+            )
             block_start = 0
         candidate = slot_int - pointer_size
         for _ in range(_MAX_TABLE_SCAN):
@@ -173,15 +181,18 @@ def _find_table_region(
                 break
             try:
                 cand_addr = addr_factory.getAddress(f"{candidate:x}")
-            except Exception:  # noqa: BLE001
+            except Exception:
+                logger.warning(
+                    "failed to create candidate address for layer 2 scan", exc_info=True
+                )
                 break
             try:
                 sym = symbol_table.getPrimarySymbol(cand_addr)
                 if sym is not None:
                     base_addr = cand_addr
                     break
-            except Exception:  # noqa: BLE001, S110
-                pass
+            except Exception:
+                logger.warning("failed to look up primary symbol", exc_info=True)
             candidate -= pointer_size
 
     # Layer 3: reference containment
@@ -189,7 +200,10 @@ def _find_table_region(
         block = memory.getBlock(slot_addr) if memory is not None else None
         try:
             block_start = int(block.getStart().getOffset()) if block else 0
-        except Exception:  # noqa: BLE001
+        except Exception:
+            logger.warning(
+                "failed to get block start offset for layer 3 scan", exc_info=True
+            )
             block_start = 0
         candidate = slot_int - pointer_size
         for _ in range(_MAX_TABLE_SCAN):
@@ -197,7 +211,10 @@ def _find_table_region(
                 break
             try:
                 cand_addr = addr_factory.getAddress(f"{candidate:x}")
-            except Exception:  # noqa: BLE001
+            except Exception:
+                logger.warning(
+                    "failed to create candidate address for layer 3 scan", exc_info=True
+                )
                 break
             if _code_xrefs_to(cand_addr, ref_manager, memory):
                 base_addr = cand_addr
@@ -230,7 +247,10 @@ def _resolve_address_taken(
     symbol_table = program.getSymbolTable()
     try:
         pointer_size = addr_factory.getDefaultAddressSpace().getSize() // 8
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.debug(
+            "failed to get default address space size, defaulting to 8", exc_info=True
+        )
         pointer_size = 8
     seen_table_bases: dict[int, list] = {}
 
@@ -238,7 +258,12 @@ def _resolve_address_taken(
         address_taken = False
         try:
             addr = addr_factory.getAddress(record["address"])
-        except Exception:  # noqa: BLE001
+        except Exception:
+            logger.warning(
+                "failed to resolve function address %s",
+                record.get("address"),
+                exc_info=True,
+            )
             record["address_taken"] = False
             continue
         if addr is None:

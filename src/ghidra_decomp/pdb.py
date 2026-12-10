@@ -6,6 +6,7 @@ from Microsoft's public symbol server, and caches them locally.
 
 from __future__ import annotations
 
+import logging
 import shutil
 import struct
 import subprocess
@@ -19,6 +20,8 @@ from urllib.request import Request, urlopen
 import click
 
 from .artifacts import sha256_file
+
+logger = logging.getLogger(__name__)
 
 _SYMBOL_SERVER = "https://msdl.microsoft.com/download/symbols"
 _IMAGE_DEBUG_TYPE_CODEVIEW = 2
@@ -44,6 +47,7 @@ def parse_rsds(binary: Path) -> RsdsInfo | None:
     try:
         data = binary.read_bytes()
     except OSError:
+        logger.warning("failed to read binary for RSDS parsing", exc_info=True)
         return None
 
     if len(data) < 0x40 or data[:2] != b"MZ":
@@ -163,6 +167,7 @@ def fetch_pdb(info: RsdsInfo, cache_dir: Path) -> Path | None:
         os.close(fd)
         Path(tmp).replace(cached)
     except OSError:
+        logger.warning("failed to write PDB to local cache", exc_info=True)
         if tmp is not None:
             Path(tmp).unlink(missing_ok=True)
         return None
@@ -224,6 +229,7 @@ def _download(url: str) -> bytes | None:
         with urlopen(request, timeout=30) as response:  # noqa: S310
             return response.read()
     except (HTTPError, URLError, OSError):
+        logger.warning("failed to download PDB from symbol server", exc_info=True)
         return None
 
 
@@ -282,5 +288,5 @@ def _decompress_cab(cab_bytes: bytes) -> bytes | None:
         if result.returncode == 0 and result.stdout:
             return result.stdout
     except (OSError, subprocess.TimeoutExpired):
-        pass
+        logger.warning("failed to decompress PDB cabinet file", exc_info=True)
     return None

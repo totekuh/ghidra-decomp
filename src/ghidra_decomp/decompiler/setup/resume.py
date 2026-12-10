@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 from ghidra_decomp.artifacts import SCHEMA_VERSION, sha256_file
 from ghidra_decomp.decompiler.constants import STATUS_SUCCESS
 from ghidra_decomp.decompiler.naming import _artifact_stem
+
+logger = logging.getLogger(__name__)
 
 
 def normalize_filters(filters: dict | None) -> dict[str, list[str]]:
@@ -54,6 +57,7 @@ def _reusable_function_artifacts(previous: Path, record: dict) -> bool:
     try:
         sidecar = json.loads((previous / sidecar_relative).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
+        logger.debug("failed to read sidecar for resume check", exc_info=True)
         return False
     if not isinstance(sidecar, dict):
         return False
@@ -68,6 +72,7 @@ def load_resume_index(
         manifest = json.loads((previous / "manifest.json").read_text(encoding="utf-8"))
         records = json.loads((previous / "functions.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
+        logger.debug("failed to load resume index from previous run", exc_info=True)
         return {}
     if not isinstance(manifest, dict) or not isinstance(records, list):
         return {}

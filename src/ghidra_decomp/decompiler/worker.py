@@ -9,7 +9,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import click
 
-from ghidra_decomp.alloc_map import build_alloc_entries, build_wrapper_candidate
+from ghidra_decomp.alloc_map import (
+    build_alloc_entries,
+    build_stack_alloc_entries,
+    build_wrapper_candidate,
+)
 from ghidra_decomp.artifacts import SCHEMA_VERSION
 from ghidra_decomp.decompiler.constants import (
     STATUS_FAILED,
@@ -142,12 +146,13 @@ def _decompile_one(
     list[dict] | None,
     dict | None,
     list[dict],
+    list[dict] | None,
 ]:
-    """Decompile one function: outcome, error, C output, locals, pcode, alloc entries, wrapper info, indirect calls."""
+    """Decompile one function: outcome, error, C output, locals, pcode, alloc entries, wrapper info, indirect calls, stack entries."""
     try:
         result = decomp.decompileFunction(func, timeout, monitor)
     except Exception as e:  # noqa: BLE001
-        return STATUS_FAILED, f"exception: {e}", "", [], None, None, None, []
+        return STATUS_FAILED, f"exception: {e}", "", [], None, None, None, [], None
 
     locals_ = _high_function_locals(result)
     indirect_calls: list[dict] = []
@@ -165,8 +170,9 @@ def _decompile_one(
     pcode_payload: dict | None = None
     alloc_entries: list[dict] | None = None
     wrapper_info: dict | None = None
+    stack_entries: list[dict] | None = None
     if pcode:
-        pcode_payload, alloc_entries, wrapper_info = _serialize_pcode(
+        pcode_payload, alloc_entries, wrapper_info, stack_entries = _serialize_pcode(
             result, func, program, alloc_map=alloc_map, allocators=allocators
         )
 
@@ -183,6 +189,7 @@ def _decompile_one(
                 alloc_entries,
                 wrapper_info,
                 indirect_calls,
+                stack_entries,
             )
         return (
             STATUS_FALLBACK,
@@ -193,6 +200,7 @@ def _decompile_one(
             alloc_entries,
             wrapper_info,
             indirect_calls,
+            stack_entries,
         )
 
     error = (
@@ -208,22 +216,23 @@ def _decompile_one(
         alloc_entries,
         wrapper_info,
         indirect_calls,
+        stack_entries,
     )
 
 
 def _serialize_pcode(
     result, func, program, *, alloc_map: bool = False, allocators: dict | None = None
-) -> tuple[dict | None, list[dict] | None, dict | None]:
+) -> tuple[dict | None, list[dict] | None, dict | None, list[dict] | None]:
     """Serialize high pcode and optionally build alloc-map entries."""
     if result is None or program is None:
-        return None, None, None
+        return None, None, None, None
     try:
         high_function = result.getHighFunction()
     except Exception:
         logger.warning(
             "Failed to get HighFunction for %s", func.getName(), exc_info=True
         )
-        return None, None, None
+        return None, None, None, None
     try:
         payload, namer, ops_raw = serialize_high_function_with_context(
             high_function, func, program, schema_version=SCHEMA_VERSION
@@ -236,10 +245,12 @@ def _serialize_pcode(
             },
             None,
             None,
+            None,
         )
 
     alloc_entries: list[dict] | None = None
     wrapper_candidate: dict | None = None
+    stack_entries: list[dict] | None = None
     if alloc_map and namer is not None and ops_raw is not None:
         try:
             alloc_entries = build_alloc_entries(
@@ -258,8 +269,14 @@ def _serialize_pcode(
                     "wrapper detection failed for %s", func.getName(), exc_info=True
                 )
                 wrapper_candidate = None
+        try:
+            stack_entries = build_stack_alloc_entries(high_function, func)
+        except Exception:
+            logger.warning(
+                "stack alloc-map failed for %s", func.getName(), exc_info=True
+            )
 
-    return payload, alloc_entries, wrapper_candidate
+    return payload, alloc_entries, wrapper_candidate, stack_entries
 
 
 def _high_function_locals(result) -> list[dict]:

@@ -35,8 +35,9 @@ def test_alloc_map_is_produced(alloc_corpus):
     path = alloc_corpus / "alloc_map.json"
     assert path.is_file(), "alloc_map.json not written"
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["schema_version"] == 1
+    assert data["schema_version"] == 2
     assert isinstance(data["entries"], list)
+    assert isinstance(data.get("stack_entries", []), list)
 
 
 def test_alloc_map_entries_have_required_fields(alloc_corpus):
@@ -70,6 +71,7 @@ ALLOC_FIXTURES_XFUNC = ("alloc_xfunc_x86_32", "alloc_xfunc_mipsel")
 ALLOC_FIXTURES_COMPLEX = ("alloc_complex_x86_32", "alloc_complex_mipsel")
 ALLOC_FIXTURES_COMPLEX2 = ("alloc_complex2_x86_32", "alloc_complex2_mipsel")
 ALLOC_FIXTURES_WRAPPER = ("alloc_wrapper_x86_32", "alloc_wrapper_mipsel")
+ALLOC_FIXTURES_STACK = ("alloc_stack_x86_32", "alloc_stack_mipsel")
 
 ALL_ALLOC_FIXTURES = (
     *ALLOC_FIXTURES_BASIC,
@@ -77,6 +79,7 @@ ALL_ALLOC_FIXTURES = (
     *ALLOC_FIXTURES_COMPLEX,
     *ALLOC_FIXTURES_COMPLEX2,
     *ALLOC_FIXTURES_WRAPPER,
+    *ALLOC_FIXTURES_STACK,
 )
 
 
@@ -392,6 +395,74 @@ class TestAllocComplex2Negative:
         dealloc_entries = [e for e in entries if e["callee"] == "dealloc"]
         for e in dealloc_entries:
             assert e["size_expr"] == "unknown"
+
+
+# ── Tier 2b: stack-local allocation tests ────────────────────────────
+
+
+def _stack_entries_for(output: Path, function_name: str) -> list[dict]:
+    data = _alloc_map(output)
+    return [e for e in data.get("stack_entries", []) if e["function"] == function_name]
+
+
+@pytest.mark.parametrize("fixture", ALLOC_FIXTURES_STACK)
+class TestAllocStack:
+    @pytest.fixture(autouse=True)
+    def _output(self, tmp_path, ghidra_path, compiled_alloc_fixtures, fixture):
+        self.output = _run_alloc(
+            compiled_alloc_fixtures / fixture, tmp_path / fixture, ghidra_path
+        )
+
+    def test_basic_stack_buffer(self):
+        """char buf[64] appears as a stack entry."""
+        entries = _stack_entries_for(self.output, "stack_overflow_basic")
+        sizes = {e["size"] for e in entries}
+        assert 64 in sizes, f"expected 64-byte stack buffer; got sizes={sizes}"
+        buf_entry = next(e for e in entries if e["size"] == 64)
+        assert buf_entry["stack_offset"] is not None
+        assert isinstance(buf_entry["name"], str)
+
+    def test_multiple_stack_buffers(self):
+        entries = _stack_entries_for(self.output, "stack_multi_buf")
+        sizes = {e["size"] for e in entries}
+        assert 32 in sizes, f"expected 32-byte name buffer; sizes={sizes}"
+        assert 256 in sizes, f"expected 256-byte path buffer; sizes={sizes}"
+
+    def test_stack_and_heap_coexist(self):
+        """stack_entries and entries both populated for the same function."""
+        data = _alloc_map(self.output)
+        stack = [
+            e
+            for e in data.get("stack_entries", [])
+            if e["function"] == "stack_and_heap"
+        ]
+        heap = [e for e in data["entries"] if e["function"] == "stack_and_heap"]
+        stack_sizes = {e["size"] for e in stack}
+        assert 128 in stack_sizes, (
+            f"expected 128-byte stack buffer; sizes={stack_sizes}"
+        )
+        assert heap, "expected heap entry for malloc(256)"
+
+    def test_stack_entries_have_required_fields(self):
+        data = _alloc_map(self.output)
+        stack = data.get("stack_entries", [])
+        assert stack, "no stack entries found at all"
+        for e in stack:
+            assert "function" in e
+            assert "function_addr" in e
+            assert "name" in e
+            assert "type" in e
+            assert isinstance(e["size"], int)
+            assert e["size"] > 0
+            assert "stack_offset" in e
+
+    def test_heap_entries_untouched(self):
+        """Heap entries list has no stack-related keys."""
+        data = _alloc_map(self.output)
+        for e in data["entries"]:
+            assert "callee" in e
+            assert "stores" in e
+            assert "returns" in e
 
 
 # ── Tier 3: determinism ──────────────────────────────────────────────

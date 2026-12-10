@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-ALLOC_MAP_SCHEMA_VERSION = 1
+ALLOC_MAP_SCHEMA_VERSION = 2
 
 # ── allocator catalogue ──────────────────────────────────────────────────
 #

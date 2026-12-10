@@ -122,9 +122,64 @@ def build_alloc_entries(
     return entries
 
 
-def serialize_alloc_map(entries: list[dict[str, Any]]) -> dict[str, Any]:
+def build_stack_alloc_entries(
+    high_function,
+    func,
+) -> list[dict[str, Any]]:
+    """Return alloc-map entries for fixed-size stack-local variables.
+
+    Stack buffers are allocation sites for overflow analysis the same way
+    heap calls are.  Returned as a separate list — never mixed into the
+    heap ``entries`` list.
+    """
+    from ..pcode.varnodes import _array_extent, _storage_record
+
+    symbol_map = high_function.getLocalSymbolMap()
+    if symbol_map is None:
+        return []
+
+    func_name = func.getName()
+    func_addr = str(func.getEntryPoint().toString())
+    entries: list[dict[str, Any]] = []
+
+    for symbol in symbol_map.getSymbols():
+        storage = symbol.getStorage() if hasattr(symbol, "getStorage") else None
+        storage_record = _storage_record(storage)
+        if storage_record["kind"] != "stack":
+            continue
+
+        size = int(symbol.getSize())
+        if size <= 0:
+            continue
+
+        data_type = symbol.getDataType()
+        type_name = data_type.getDisplayName() if data_type is not None else "undefined"
+        extent = _array_extent(data_type) if data_type is not None else None
+
+        entry: dict[str, Any] = {
+            "function": func_name,
+            "function_addr": func_addr,
+            "name": symbol.getName(),
+            "type": type_name,
+            "size": size,
+            "stack_offset": storage_record["stack_offset"],
+        }
+        if extent is not None:
+            entry["array"] = extent
+        entries.append(entry)
+
+    return entries
+
+
+def serialize_alloc_map(
+    entries: list[dict[str, Any]],
+    stack_entries: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Wrap entries in the alloc-map schema envelope."""
-    return {
+    data: dict[str, Any] = {
         "schema_version": ALLOC_MAP_SCHEMA_VERSION,
         "entries": entries,
     }
+    if stack_entries is not None:
+        data["stack_entries"] = stack_entries
+    return data

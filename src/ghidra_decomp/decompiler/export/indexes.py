@@ -89,6 +89,7 @@ def write_indexes_and_manifest(
     discovered_count: int,
     total: int,
     allocators: dict | None,
+    all_stack_entries: list[dict] | None = None,
 ) -> None:
     """Write program-wide indexes, secondary products, and manifest."""
     from ghidra.framework import Application
@@ -188,7 +189,9 @@ def write_indexes_and_manifest(
             wrapper_candidates, allocators or {}
         )
         resolve_wrappers(all_alloc_entries, wrapper_db, allocators or {})
-        alloc_map_data = serialize_alloc_map(all_alloc_entries)
+        alloc_map_data = serialize_alloc_map(
+            all_alloc_entries, stack_entries=all_stack_entries or None
+        )
         alloc_map_path = output / "alloc_map.json"
         atomic_write_json(alloc_map_path, alloc_map_data)
         indexed_paths.append(alloc_map_path)

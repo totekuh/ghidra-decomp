@@ -44,7 +44,7 @@ def write_function_artifacts(
     polish: bool,
     reusable: dict,
     resume_source: Path | None,
-) -> tuple[list[dict], dict[str, dict], list[dict], dict[str, dict]]:
+) -> tuple[list[dict], dict[str, dict], list[dict], dict[str, dict], list[dict]]:
     """Write per-function .c/.s/.json files, return records and alloc data."""
     func_dir = output / "functions"
     assembly_dir = output / "assembly"
@@ -59,6 +59,7 @@ def write_function_artifacts(
     records: list[dict] = []
     record_by_address: dict[str, dict] = {}
     all_alloc_entries: list[dict] = []
+    all_stack_entries: list[dict] = []
     wrapper_candidates: dict[str, dict] = {}
 
     for func in functions:
@@ -112,9 +113,12 @@ def write_function_artifacts(
                 alloc_entries,
                 w_info,
                 indirect_calls,
+                stack_entries,
             ) = outcomes[addr]
             if alloc_entries:
                 all_alloc_entries.extend(alloc_entries)
+            if stack_entries:
+                all_stack_entries.extend(stack_entries)
             if w_info is not None:
                 wrapper_candidates[name] = w_info
             notes = _decompiler_notes(c_code)
@@ -216,7 +220,13 @@ def write_function_artifacts(
         atomic_write_json(sidecar_path, record)
         record["artifacts"]["sidecar_sha256"] = sha256_file(sidecar_path)
 
-    return records, record_by_address, all_alloc_entries, wrapper_candidates
+    return (
+        records,
+        record_by_address,
+        all_alloc_entries,
+        wrapper_candidates,
+        all_stack_entries,
+    )
 
 
 def _backfill_callers(records: list[dict], record_by_address: dict[str, dict]) -> None:

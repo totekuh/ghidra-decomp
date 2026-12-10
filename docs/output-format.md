@@ -195,7 +195,7 @@ specs.
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "binary": "dnsmasq",
   "functions_analyzed": 349,
   "entries": [
@@ -233,6 +233,33 @@ specs.
 - **`stores`** — where the allocation result pointer is written: `"field"` (struct
   field at a fixed offset), `"global"` (known address), or `"array"` (indexed store).
 - **`forwarded_to`** — functions the result pointer is passed to as an argument.
+
+### Stack-local allocations (schema v2)
+
+The `stack_entries` list records fixed-size stack-local variables — allocation sites
+for overflow analysis, separate from heap entries so existing consumers are unaffected.
+
+```json
+{
+  "stack_entries": [
+    {
+      "function": "process_data",
+      "function_addr": "00401000",
+      "name": "buf",
+      "type": "char[64]",
+      "size": 64,
+      "stack_offset": -72,
+      "array": {"elem_size": 1, "count": 64}
+    }
+  ]
+}
+```
+
+- **`name`** — the decompiler's name for the local variable.
+- **`type`** — the decompiler's display name for the data type.
+- **`stack_offset`** — signed offset from the stack pointer.
+- **`array`** — present only when the data type is an array; gives `elem_size` and
+  `count`.
 
 ### Allocator wrapper unwrapping
 

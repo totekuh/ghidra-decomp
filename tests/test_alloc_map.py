@@ -23,6 +23,7 @@ from ghidra_decomp.alloc_map import (
     ALLOC_MAP_SCHEMA_VERSION,
     DEFAULT_ALLOCATORS,
     build_alloc_entries,
+    build_stack_alloc_entries,
     build_wrapper_candidate,
     detect_wrappers_from_candidates,
     load_allocators,
@@ -1488,3 +1489,181 @@ def test_broken_varnode_key_in_param_collection_logs_warning(caplog):
         "param collection" in r.message and r.levelno >= logging.WARNING
         for r in caplog.records
     )
+
+
+# ── stack alloc entries ─────────────────────────────────────────────────
+
+
+class FakeStorage:
+    def __init__(self, kind="stack", offset=-72):
+        self._kind = kind
+        self._offset = offset
+
+    def isUnassignedStorage(self):
+        return False
+
+    def isStackStorage(self):
+        return self._kind == "stack"
+
+    def isRegisterStorage(self):
+        return self._kind == "register"
+
+    def isMemoryStorage(self):
+        return self._kind == "memory"
+
+    def getStackOffset(self):
+        return self._offset
+
+    def getRegister(self):
+        return None
+
+    def __str__(self):
+        return f"Stack[{self._offset}]"
+
+
+class FakeDataType:
+    def __init__(self, name="char[64]", num_elements=None, element_length=None):
+        self._name = name
+        self._num = num_elements
+        self._elem_len = element_length
+
+    def getDisplayName(self):
+        return self._name
+
+    def getName(self):
+        return self._name
+
+    def getNumElements(self):
+        if self._num is not None:
+            return self._num
+        raise AttributeError
+
+    def getElementLength(self):
+        if self._elem_len is not None:
+            return self._elem_len
+        raise AttributeError
+
+
+class FakeSymbol:
+    def __init__(self, name, size, storage, data_type=None):
+        self._name = name
+        self._size = size
+        self._storage = storage
+        self._data_type = data_type
+
+    def getName(self):
+        return self._name
+
+    def getSize(self):
+        return self._size
+
+    def getStorage(self):
+        return self._storage
+
+    def getDataType(self):
+        return self._data_type
+
+    def isParameter(self):
+        return False
+
+
+def _stack_symbol(name="buf", size=64, offset=-72, data_type=None):
+    storage = FakeStorage(kind="stack", offset=offset)
+    return FakeSymbol(name, size, storage, data_type=data_type)
+
+
+def test_stack_alloc_char_array():
+    dt = FakeDataType("char[64]", num_elements=64, element_length=1)
+    sym = _stack_symbol("buf", size=64, offset=-72, data_type=dt)
+    hf = fake_high_function([], symbols=[sym])
+    func = fake_func(name="process_data")
+    entries = build_stack_alloc_entries(hf, func)
+
+    assert len(entries) == 1
+    e = entries[0]
+    assert e["function"] == "process_data"
+    assert e["name"] == "buf"
+    assert e["size"] == 64
+    assert e["stack_offset"] == -72
+    assert e["type"] == "char[64]"
+    assert e["array"] == {"elem_size": 1, "count": 64}
+
+
+def test_stack_alloc_non_array():
+    dt = FakeDataType("int")
+    sym = _stack_symbol("local_var", size=4, offset=-8, data_type=dt)
+    hf = fake_high_function([], symbols=[sym])
+    func = fake_func(name="compute")
+    entries = build_stack_alloc_entries(hf, func)
+
+    assert len(entries) == 1
+    assert entries[0]["size"] == 4
+    assert "array" not in entries[0]
+
+
+def test_stack_alloc_ignores_register_symbols():
+    sym = FakeSymbol("tmp", 4, FakeStorage(kind="register"))
+    hf = fake_high_function([], symbols=[sym])
+    func = fake_func(name="compute")
+    assert build_stack_alloc_entries(hf, func) == []
+
+
+def test_stack_alloc_ignores_zero_size():
+    sym = _stack_symbol("phantom", size=0, offset=-4)
+    hf = fake_high_function([], symbols=[sym])
+    func = fake_func(name="compute")
+    assert build_stack_alloc_entries(hf, func) == []
+
+
+def test_stack_alloc_multiple_locals():
+    dt1 = FakeDataType("char[64]", num_elements=64, element_length=1)
+    dt2 = FakeDataType("int[10]", num_elements=10, element_length=4)
+    sym1 = _stack_symbol("buf", size=64, offset=-72, data_type=dt1)
+    sym2 = _stack_symbol("indices", size=40, offset=-120, data_type=dt2)
+    hf = fake_high_function([], symbols=[sym1, sym2])
+    func = fake_func(name="multi_buf")
+    entries = build_stack_alloc_entries(hf, func)
+
+    assert len(entries) == 2
+    names = {e["name"] for e in entries}
+    assert names == {"buf", "indices"}
+
+
+def test_stack_alloc_null_symbol_map():
+    hf = SimpleNamespace(
+        getPcodeOps=list,
+        getBasicBlocks=list,
+        getLocalSymbolMap=lambda: None,
+    )
+    func = fake_func(name="empty_func")
+    assert build_stack_alloc_entries(hf, func) == []
+
+
+def test_stack_alloc_no_data_type():
+    sym = _stack_symbol("unknown_buf", size=128, offset=-140, data_type=None)
+    hf = fake_high_function([], symbols=[sym])
+    func = fake_func(name="mysterious")
+    entries = build_stack_alloc_entries(hf, func)
+
+    assert len(entries) == 1
+    assert entries[0]["type"] == "undefined"
+    assert "array" not in entries[0]
+
+
+def test_serialize_with_stack_entries():
+    heap = [{"function": "foo", "callee": "malloc"}]
+    stack = [{"function": "foo", "name": "buf", "size": 64}]
+    result = serialize_alloc_map(heap, stack_entries=stack)
+    assert result["schema_version"] == ALLOC_MAP_SCHEMA_VERSION
+    assert result["entries"] == heap
+    assert result["stack_entries"] == stack
+
+
+def test_serialize_without_stack_entries():
+    heap = [{"function": "foo", "callee": "malloc"}]
+    result = serialize_alloc_map(heap)
+    assert "stack_entries" not in result
+
+
+def test_schema_version_is_2():
+    assert ALLOC_MAP_SCHEMA_VERSION == 2

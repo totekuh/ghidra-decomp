@@ -125,17 +125,21 @@ def _export_all(
         allocators=allocators,
     )
 
-    records, _record_by_address, all_alloc_entries, wrapper_candidates = (
-        write_function_artifacts(
-            program,
-            functions,
-            output,
-            outcomes,
-            pcode=pcode,
-            polish=polish,
-            reusable=reusable,
-            resume_source=resume_source,
-        )
+    (
+        records,
+        _record_by_address,
+        all_alloc_entries,
+        wrapper_candidates,
+        all_stack_entries,
+    ) = write_function_artifacts(
+        program,
+        functions,
+        output,
+        outcomes,
+        pcode=pcode,
+        polish=polish,
+        reusable=reusable,
+        resume_source=resume_source,
     )
 
     write_indexes_and_manifest(
@@ -146,6 +150,7 @@ def _export_all(
         records,
         all_alloc_entries,
         wrapper_candidates,
+        all_stack_entries=all_stack_entries,
         combined=combined,
         pcode=pcode,
         alloc_map=alloc_map,

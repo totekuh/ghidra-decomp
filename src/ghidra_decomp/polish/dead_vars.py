@@ -104,7 +104,7 @@ def _is_read(node, var_name: str) -> bool:
         if decl is not None and decl.id == node.id:
             return False
 
-    return parent.type != "declaration"
+    return bool(parent.type != "declaration")
 
 
 def _count_reads(root, var_name: str) -> int:

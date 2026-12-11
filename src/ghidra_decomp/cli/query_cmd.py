@@ -18,7 +18,7 @@ def _load_callgraph(output_dir: Path) -> dict:
     cg_path = output_dir / "callgraph.json"
     if not cg_path.is_file():
         raise click.ClickException(f"No callgraph.json in {output_dir}")
-    return json.loads(cg_path.read_text(encoding="utf-8"))
+    return dict(json.loads(cg_path.read_text(encoding="utf-8")))
 
 
 def _resolve_or_fail(callgraph: dict, identifier: str) -> str:

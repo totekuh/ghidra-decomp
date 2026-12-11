@@ -43,7 +43,7 @@ def run_query(
 
 
 def has_error(node: ts.Node) -> bool:
-    return node.has_error
+    return bool(node.has_error)
 
 
 def braces_balanced(source: str) -> bool:

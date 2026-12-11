@@ -187,11 +187,13 @@ With `--alloc-map`, the export produces `alloc_map.json` recording every allocat
 call site in the binary — where the result pointer is stored, how it flows forward,
 and the resolved size. The flag implies `--pcode`.
 
-The map knows 35+ built-in allocators (libc `malloc`/`calloc`/`realloc`/`strdup` and
-Linux kernel `kmalloc`/`kzalloc`/`kcalloc`/`vmalloc`/`devm_kmalloc`/etc.), plus a
-fallback heuristic for functions whose name contains "alloc". Extend the list with
-`--alloc-map-config` pointing to a JSON file that maps function names to size-argument
-specs.
+The map knows ~140 built-in allocators across 20 categories (libc, Linux kernel,
+MediaTek/Ralink, Qualcomm, Broadcom, Intel WiFi, Realtek, FreeRTOS, Zephyr,
+ESP-IDF, LiteOS, ThreadX, VxWorks, NuttX, glib, jemalloc, tcmalloc, Windows
+user/kernel, Apple/XNU, C++ mangled, Rust, glibc internals, OpenSSL, SQLite),
+plus a fallback heuristic for functions whose name contains "alloc". Extend the
+list with `--alloc-map-config` pointing to a JSON file that maps function names
+to size-argument specs.
 
 ```json
 {

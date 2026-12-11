@@ -38,7 +38,7 @@ def resolve_function(callgraph: dict, identifier: str) -> str:
         return identifier
     matches = [addr for addr, e in callgraph.items() if e["name"] == identifier]
     if len(matches) == 1:
-        return matches[0]
+        return str(matches[0])
     if len(matches) > 1:
         raise ValueError(f"Ambiguous name {identifier!r}: matches {', '.join(matches)}")
     raise ValueError(f"Function not found: {identifier!r}")

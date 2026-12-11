@@ -10,7 +10,7 @@ def _category_path(dt) -> str:
     category = dt.getCategoryPath()
     if category is None:
         return "/"
-    return category.getPath()
+    return str(category.getPath())
 
 
 def _alignment_record(dt, composite) -> dict:

@@ -218,7 +218,7 @@ def _rva_to_file_offset(
         vsize = struct.unpack_from("<I", data, s + 8)[0]
         raw_offset = struct.unpack_from("<I", data, s + 20)[0]
         if vaddr <= rva < vaddr + vsize:
-            return raw_offset + (rva - vaddr)
+            return int(raw_offset + (rva - vaddr))
     return None
 
 
@@ -227,7 +227,7 @@ def _download(url: str) -> bytes | None:
     request = Request(url, headers={"User-Agent": "ghidra-decomp"})  # noqa: S310
     try:
         with urlopen(request, timeout=30) as response:  # noqa: S310
-            return response.read()
+            return bytes(response.read())
     except (HTTPError, URLError, OSError):
         logger.warning("failed to download PDB from symbol server", exc_info=True)
         return None

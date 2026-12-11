@@ -151,7 +151,7 @@ def _find_table_region(
     # Cache: check if this slot falls within a known base
     for base_int, cached_refs in seen_table_bases.items():
         if base_int <= slot_int < base_int + _MAX_TABLE_SCAN * pointer_size:
-            return cached_refs
+            return list(cached_refs)
 
     base_addr = None
 
@@ -227,7 +227,7 @@ def _find_table_region(
     base_int = int(base_addr.getOffset())
     refs = _code_xrefs_to(base_addr, ref_manager, memory)
     seen_table_bases[base_int] = refs
-    return refs
+    return list(refs)
 
 
 def _resolve_address_taken(

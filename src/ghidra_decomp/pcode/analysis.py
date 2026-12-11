@@ -503,7 +503,7 @@ def _read_unsigned(mem, addr, size: int) -> int | None:
     try:
         big_endian = bool(mem.isBigEndian())
     except Exception:  # noqa: BLE001
-        _log.debug("could not determine endianness, defaulting to big-endian")
+        _log.warning("could not determine endianness, defaulting to big-endian")
     order = raw if big_endian else bytes(reversed(raw))
     value = 0
     for byte in order:

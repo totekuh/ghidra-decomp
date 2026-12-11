@@ -92,7 +92,7 @@ def _try_atomic_exchange(source: Path, target: Path) -> bool:
         str(target).encode(),
         _RENAME_EXCHANGE,
     )
-    return result == 0
+    return bool(result == 0)
 
 
 def ensure_directory(path: Path) -> None:

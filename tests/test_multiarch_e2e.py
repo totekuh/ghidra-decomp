@@ -280,7 +280,8 @@ def test_architecture_function_artifacts_and_assembly(architecture_corpus):
         assembly = _contained_path(output, artifacts["assembly"])
         lines = assembly.read_text(encoding="utf-8").splitlines()
         matches = [ASSEMBLY_LINE.fullmatch(line) for line in lines]
-        assert lines and all(matches)
+        assert lines
+        assert all(matches)
         instruction_bytes = sum(
             len(match.group("bytes").split()) for match in matches if match is not None
         )

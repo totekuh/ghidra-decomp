@@ -204,6 +204,8 @@ def synthesize_vtables(c_code: str) -> str:
             if base_var not in vtable_calls:
                 vtable_calls[base_var] = []
             callee = call.child_by_field_name("function")
+            if callee is None:
+                continue
             vtable_calls[base_var].append((offset, callee.start_byte, callee.end_byte))
 
         for base_var, entries in vtable_calls.items():

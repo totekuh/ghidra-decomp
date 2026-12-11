@@ -151,7 +151,8 @@ def _decompile_one(
     """Decompile one function: outcome, error, C output, locals, pcode, alloc entries, wrapper info, indirect calls, stack entries."""
     try:
         result = decomp.decompileFunction(func, timeout, monitor)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
+        logger.warning("decompileFunction raised for %s", func.getName(), exc_info=True)
         return STATUS_FAILED, f"exception: {e}", "", [], None, None, None, [], None
 
     locals_ = _high_function_locals(result)
@@ -237,7 +238,10 @@ def _serialize_pcode(
         payload, namer, ops_raw = serialize_high_function_with_context(
             high_function, func, program, schema_version=SCHEMA_VERSION
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
+        logger.warning(
+            "pcode serialization failed for %s", func.getName(), exc_info=True
+        )
         return (
             {
                 "function": func.getName(),

@@ -574,6 +574,38 @@ u32 f(void *obj) {
     assert "if (a)" in result
 
 
+def test_struct_field_collision_combined_mode():
+    code = (
+        P
+        + """\
+void FUN_001(void *param_1) {
+    int a = *(int *)((int)param_1 + 4);
+    int b = *(int *)((int)param_1 + 8);
+}
+void FUN_002(void *param_1) {
+    int x = *(int *)((int)param_1 + 12);
+    int y = *(int *)((int)param_1 + 16);
+}
+"""
+    )
+    result = synthesize_struct_fields(code)
+    assert "_struct_FUN_001_param_1" in result
+    assert "_struct_FUN_002_param_1" in result
+    assert "} _struct_param_1;" not in result
+
+
+def test_struct_field_single_function_no_scope():
+    result = _sf("""\
+u32 f(void *param_1) {
+    u32 a = *(int *)((int)param_1 + 4);
+    u32 b = *(int *)((int)param_1 + 8);
+    return a + b;
+}
+""")
+    assert "_struct_param_1" in result
+    assert "_struct_f_param_1" not in result
+
+
 # ── Compound assignment ─────────────────────────────────────────────
 
 

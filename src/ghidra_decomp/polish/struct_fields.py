@@ -8,6 +8,15 @@ from typing import Any
 from ._parser import apply_edits, node_text, parse
 
 
+def _func_name(func_def) -> str:
+    decl = func_def.child_by_field_name("declarator")
+    if decl is not None:
+        name_node = decl.child_by_field_name("declarator")
+        if name_node is not None:
+            return str(node_text(name_node))
+    return "unknown"
+
+
 def _is_pointer_type_descriptor(node) -> bool:
     if node is None or node.type != "type_descriptor":
         return False
@@ -122,14 +131,20 @@ def _collect_field_accesses(root) -> dict[str, list[tuple[int, str, Any]]]:
     return dict(accesses)
 
 
-def _build_struct_typedef(base_name: str, fields: dict[int, str]) -> str:
+def _build_struct_typedef(
+    base_name: str, fields: dict[int, str], func_prefix: str | None = None
+) -> str:
     """Generate typedef struct for the inferred layout."""
     sorted_offsets = sorted(fields.keys())
+    if func_prefix is not None:
+        tag = f"_struct_{func_prefix}_{base_name}"
+    else:
+        tag = f"_struct_{base_name}"
     lines = ["typedef struct {"]
     for offset in sorted_offsets:
         field_type = fields[offset]
         lines.append(f"    {field_type} field_0x{offset:x};")
-    lines.append(f"}} _struct_{base_name};")
+    lines.append(f"}} {tag};")
     return "\n".join(lines) + "\n"
 
 
@@ -141,10 +156,12 @@ def synthesize_struct_fields(c_code: str) -> str:
     if not func_defs:
         return c_code
 
+    multi = len(func_defs) > 1
     all_edits = []
     struct_typedefs = []
 
     for func_def in func_defs:
+        func_prefix = _func_name(func_def) if multi else None
         accesses = _collect_field_accesses(func_def)
 
         for base_name, access_list in accesses.items():
@@ -156,8 +173,13 @@ def synthesize_struct_fields(c_code: str) -> str:
             if len(distinct_offsets) < 2:
                 continue
 
-            struct_name = f"_struct_{base_name}"
-            struct_typedefs.append(_build_struct_typedef(base_name, distinct_offsets))
+            if func_prefix is not None:
+                struct_name = f"_struct_{func_prefix}_{base_name}"
+            else:
+                struct_name = f"_struct_{base_name}"
+            struct_typedefs.append(
+                _build_struct_typedef(base_name, distinct_offsets, func_prefix)
+            )
 
             for offset, _field_type, ptr_node in access_list:
                 replacement = f"(({struct_name} *){base_name})->field_0x{offset:x}"

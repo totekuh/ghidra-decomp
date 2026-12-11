@@ -29,13 +29,12 @@ def _block_starts(func_record: dict) -> set[str]:
     return {b["start"] for b in func_record.get("basic_blocks", [])}
 
 
-def _call_targets_in_blocks(func_record: dict) -> set[str]:
-    targets = set()
+def _all_successor_addrs(func_record: dict) -> set[str]:
+    addrs = set()
     for block in func_record.get("basic_blocks", []):
         for succ in block["successors"]:
-            if "CALL" in succ["type"]:
-                targets.add(succ["address"])
-    return targets
+            addrs.add(succ["address"])
+    return addrs
 
 
 # -- Structural validation --
@@ -84,23 +83,21 @@ def test_deep_chain_reachable(cfg_corpus):
     funcs = _function_map(cfg_corpus)
 
     entry = funcs["entry_deep"]
-    targets_a = _call_targets_in_blocks(entry)
-    assert (
-        any(
-            funcs["wrapper_a"]["address"] == t or "wrapper_a" in str(t)
-            for t in targets_a
-        )
-        or funcs["wrapper_a"]["address"] in targets_a
-    ), "entry_deep should call wrapper_a"
+    targets_a = _all_successor_addrs(entry)
+    assert funcs["wrapper_a"]["address"] in targets_a, (
+        "entry_deep should reach wrapper_a"
+    )
 
     wa = funcs["wrapper_a"]
-    targets_b = _call_targets_in_blocks(wa)
-    assert funcs["wrapper_b"]["address"] in targets_b, "wrapper_a should call wrapper_b"
+    targets_b = _all_successor_addrs(wa)
+    assert funcs["wrapper_b"]["address"] in targets_b, (
+        "wrapper_a should reach wrapper_b (may be tail call)"
+    )
 
     wb = funcs["wrapper_b"]
-    targets_sink = _call_targets_in_blocks(wb)
+    targets_sink = _all_successor_addrs(wb)
     assert funcs["sink_dangerous"]["address"] in targets_sink, (
-        "wrapper_b should call sink_dangerous"
+        "wrapper_b should reach sink_dangerous"
     )
 
 

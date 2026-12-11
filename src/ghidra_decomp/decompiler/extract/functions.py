@@ -41,7 +41,7 @@ def _disassemble_function(program, func) -> tuple[str, str | None, int]:
 def _extract_basic_blocks(program, func) -> list[dict]:
     """Extract instruction-level basic blocks and CFG edges for a function."""
     try:
-        from ghidra.program.model.block import BasicBlockModel  # type: ignore[import-not-found]
+        from ghidra.program.model.block import BasicBlockModel
 
         model = BasicBlockModel(program)
         blocks: list[dict] = []

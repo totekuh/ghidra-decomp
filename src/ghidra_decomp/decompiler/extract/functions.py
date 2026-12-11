@@ -38,6 +38,39 @@ def _disassemble_function(program, func) -> tuple[str, str | None, int]:
     return "".join(lines), compute_similarity_hash(mnemonics), len(mnemonics)
 
 
+def _extract_basic_blocks(program, func) -> list[dict]:
+    """Extract instruction-level basic blocks and CFG edges for a function."""
+    try:
+        from ghidra.program.model.block import BasicBlockModel  # type: ignore[import-not-found]
+
+        model = BasicBlockModel(program)
+        blocks: list[dict] = []
+        block_iter = model.getCodeBlocksContaining(func.getBody(), None)
+        while block_iter.hasNext():
+            block = block_iter.next()
+            successors: list[dict] = []
+            dest_iter = block.getDestinations(None)
+            while dest_iter.hasNext():
+                ref = dest_iter.next()
+                successors.append(
+                    {
+                        "address": str(ref.getDestinationAddress().toString()),
+                        "type": str(ref.getFlowType().toString()),
+                    }
+                )
+            blocks.append(
+                {
+                    "start": str(block.getMinAddress().toString()),
+                    "end": str(block.getMaxAddress().toString()),
+                    "successors": successors,
+                }
+            )
+        return blocks
+    except Exception:
+        logger.warning("failed to extract basic blocks", exc_info=True)
+        return []
+
+
 def _extract_function_references(program, func) -> tuple[list[dict], list[dict]]:
     """Extract code/data references originating in a function body."""
     ref_manager = program.getReferenceManager()

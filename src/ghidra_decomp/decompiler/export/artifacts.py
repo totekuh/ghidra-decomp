@@ -20,6 +20,7 @@ from ghidra_decomp.decompiler.constants import (
 )
 from ghidra_decomp.decompiler.extract.functions import (
     _disassemble_function,
+    _extract_basic_blocks,
     _extract_function_record,
     _extract_function_references,
     _extract_strings,
@@ -105,6 +106,7 @@ def write_function_artifacts(
         assembly, similarity_hash, instruction_count = _disassemble_function(
             program, func
         )
+        basic_blocks = _extract_basic_blocks(program, func)
         atomic_write_text(assembly_path, assembly)
 
         status: str
@@ -199,6 +201,7 @@ def write_function_artifacts(
                 "schema_version": SCHEMA_VERSION,
                 "similarity_hash": similarity_hash,
                 "instruction_count": instruction_count,
+                "basic_blocks": basic_blocks,
                 "calls": calls,
                 "called_by": [],
                 "references": references,

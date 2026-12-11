@@ -268,6 +268,7 @@ def test_architecture_function_artifacts_and_assembly(architecture_corpus):
         assert isinstance(function["has_no_return"], bool)
         assert function["thunk"] is None
         assert function["body_ranges"]
+        assert isinstance(function.get("basic_blocks"), list)
         artifacts = function["artifacts"]
         for path_key, hash_key in (
             ("pseudocode", "pseudocode_sha256"),

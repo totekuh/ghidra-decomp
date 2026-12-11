@@ -50,6 +50,34 @@ instructions. Both appear in the sidecar and in `functions.json`.
 `has_no_return` is `true` when Ghidra's analysis determined the function never
 returns to its caller (e.g. `exit`, `abort`, panic wrappers). `false` by default.
 
+`basic_blocks` is the instruction-level control flow graph. Each block has a
+`start` and `end` address and a list of `successors`, each with a target
+`address` and flow `type` (`FALL_THROUGH`, `CONDITIONAL_JUMP`,
+`UNCONDITIONAL_JUMP`, `CALL`, `COMPUTED_JUMP`, etc.):
+
+```json
+"basic_blocks": [
+  {
+    "start": "00401000",
+    "end": "00401012",
+    "successors": [
+      {"address": "00401014", "type": "CONDITIONAL_JUMP"},
+      {"address": "00401030", "type": "FALL_THROUGH"}
+    ]
+  },
+  {
+    "start": "00401014",
+    "end": "0040102e",
+    "successors": [
+      {"address": "00401000", "type": "UNCONDITIONAL_JUMP"}
+    ]
+  }
+]
+```
+
+A back-edge (successor address ≤ block start) indicates a loop. Cyclomatic
+complexity = edges − blocks + 2. Empty for functions with no instructions.
+
 ## Pcode export (`--pcode`)
 
 With `--pcode`, each function also gets a `<stem>.pcode.json` sidecar, registered

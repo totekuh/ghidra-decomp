@@ -4,8 +4,9 @@
 
 Each `.c` file includes a metadata header. Its adjacent JSON sidecar records body
 ranges, signature and variable storage, calls, references, related strings and
-globals, decompilation status, artifact paths, and hashes. Assembly files contain
-instruction addresses, raw bytes, mnemonics, and operands.
+globals, decompilation status, artifact paths, hashes, `similarity_hash`,
+`instruction_count`, and `has_no_return`. Assembly files contain instruction
+addresses, raw bytes, mnemonics, and operands.
 
 ```c
 // Function: parse_config
@@ -27,6 +28,7 @@ being left as prose inside the C:
 
 ```json
 "is_thunk": true,
+"has_no_return": false,
 "thunk": {"name": "getenv", "address": "EXTERNAL:00000001"},
 "decompilation": {
   "status": "success",
@@ -38,6 +40,15 @@ being left as prose inside the C:
 `decompilation.polished` is `true` when the readability pipeline rewrote the
 function's pseudocode and `false` under `--no-polish` or when a function fell
 back to raw output. See [polish.md](polish.md).
+
+`similarity_hash` is a 16-character hex prefix of a SHA-256 over the function's
+uppercased mnemonic sequence (operands stripped). Identical functions across
+binaries produce identical hashes regardless of link address. `null` when the
+function has no instructions. `instruction_count` is the number of assembly
+instructions. Both appear in the sidecar and in `functions.json`.
+
+`has_no_return` is `true` when Ghidra's analysis determined the function never
+returns to its caller (e.g. `exit`, `abort`, panic wrappers). `false` by default.
 
 ## Pcode export (`--pcode`)
 
@@ -54,9 +65,10 @@ are folded. One envelope per function:
 
 ```json
 {
-  "schema_version": 9,
+  "schema_version": 10,
   "function": "RTMPDeFragmentDataFrame",
   "entry": "00087514",
+  "has_no_return": false,
   "body_ranges": [{"start": "00087514", "end": "000878ff"}],
   "arch": "MIPS:LE:32:default",
   "ops": [ ... ], "varnodes": [ ... ], "blocks": [ ... ],
@@ -97,7 +109,9 @@ are folded. One envelope per function:
   caller-site `HighVariable` type display name (e.g. `"struct foo *"`), or `null`
   for constants and varnodes with no recovered type. `return_type` is the
   callee's return type as propagated by the decompiler to the output varnode,
-  or `null` when the call has no output or no recovered type.
+  or `null` when the call has no output or no recovered type. `has_no_return`
+  is `true` when Ghidra determined the callee never returns (e.g. `exit`,
+  `abort`), `false` otherwise or when the callee is unresolved.
 - **`locals`** — stack-resident variables with base `stack_offset`, byte `size`,
   and array `{"elem_size", "count"}`: stack-buffer capacity, the alloc side for
   stack overflows. Empty when a function keeps no buffers on the stack.

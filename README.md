@@ -167,6 +167,8 @@ firmware_decomp/
 └── metadata.json
 ```
 
+Each function's JSON sidecar includes a `similarity_hash` (16-char hex mnemonic-sequence hash for cross-binary matching), `instruction_count`, and `has_no_return` flag. The pcode export also carries `has_no_return` on both function envelopes and individual call records.
+
 See [docs/output-format.md](docs/output-format.md) for the full artifact contract, sidecar structure, type records, and manifest semantics.
 
 ## Callgraph Queries (no Ghidra needed)

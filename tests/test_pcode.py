@@ -240,6 +240,7 @@ def fake_func(
         getBody=lambda: body,
         getParameters=lambda: list(params),
         getSignatureSource=lambda: signature_source,
+        hasNoReturn=lambda: False,
     )
 
 

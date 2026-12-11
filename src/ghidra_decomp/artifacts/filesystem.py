@@ -10,7 +10,7 @@ import json
 import logging
 import os
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -55,7 +55,7 @@ _renameat2_fn = None
 _renameat2_resolved = False
 
 
-def _resolve_renameat2():
+def _resolve_renameat2() -> None:
     global _renameat2_fn, _renameat2_resolved
     if _renameat2_resolved:
         return
@@ -150,7 +150,7 @@ def _release_lock(descriptor: int) -> None:
 
 
 @contextmanager
-def file_lock(lock_path: Path, *, blocking: bool = True):
+def file_lock(lock_path: Path, *, blocking: bool = True) -> Iterator[bool]:
     """Hold an exclusive lock on a lock file, yielding whether it was taken."""
     descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     acquired = False
@@ -164,7 +164,7 @@ def file_lock(lock_path: Path, *, blocking: bool = True):
 
 
 @contextmanager
-def destination_lock(output: Path):
+def destination_lock(output: Path) -> Iterator[None]:
     """Serialize publication and recovery for one destination."""
     with file_lock(output.parent / f".{output.name}.lock"):
         yield

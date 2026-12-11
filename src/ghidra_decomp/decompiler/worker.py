@@ -6,6 +6,7 @@ import logging
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
 
 import click
 
@@ -347,7 +348,7 @@ def _decompile_functions(
     opened: list = []
     opened_lock = threading.Lock()
 
-    def interface():
+    def interface() -> tuple[Any, Any]:
         existing = getattr(local, "decomp", None)
         if existing is None:
             existing = DecompInterface()
@@ -363,7 +364,7 @@ def _decompile_functions(
                 opened.append(existing)
         return existing, local.monitor
 
-    def work(func):
+    def work(func) -> tuple[str, Any]:
         decomp, monitor = interface()
         return (
             func.getEntryPoint().toString(),

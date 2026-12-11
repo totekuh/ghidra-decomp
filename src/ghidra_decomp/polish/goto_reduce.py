@@ -26,6 +26,8 @@ changes label visibility. Nothing is duplicated and no condition is mangled.
 
 from __future__ import annotations
 
+import tree_sitter as ts
+
 from ._parser import apply_edits, braces_balanced, node_text, parse
 from .prelude import negate_condition
 
@@ -37,7 +39,7 @@ def _goto_target(goto_node) -> str | None:
     return None
 
 
-def _sole_goto_consequence(if_node):
+def _sole_goto_consequence(if_node) -> ts.Node | None:
     """Return the goto_statement if the if's consequence is exactly one goto."""
     if if_node.child_by_field_name("alternative") is not None:
         return None
@@ -143,7 +145,7 @@ def reduce_gotos(c_code: str) -> str:
 
     edits: list = []
 
-    def walk(node):
+    def walk(node) -> None:
         if node.type == "compound_statement":
             _collect_block_edits(node, c_code, edits)
         for child in node.children:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -9,7 +10,7 @@ import os
 import shutil
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -177,12 +178,12 @@ def _staging_directories(output: Path) -> list[Path]:
     ]
 
 
-def staging_lock(staging: Path):
+def staging_lock(staging: Path) -> contextlib.AbstractContextManager[None]:
     """Hold ownership of a staging directory for the lifetime of a run."""
     from contextlib import contextmanager as _cm
 
     @_cm
-    def _lock():
+    def _lock() -> Iterator[None]:
         lock_path = _staging_lock_path(staging)
         try:
             with file_lock(lock_path, blocking=False) as acquired:

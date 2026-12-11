@@ -42,7 +42,7 @@ def _var_assigned_in_body(body, var_name: str, exclude_last: bool) -> bool:
     return False
 
 
-def _last_expression_statement(body):
+def _last_expression_statement(body) -> ts.Node | None:
     """Return last expression_statement in a compound_statement, or None."""
     for child in reversed(body.named_children):
         if child.type in ("{", "}"):
@@ -53,7 +53,7 @@ def _last_expression_statement(body):
     return None
 
 
-def _preceding_sibling(node):
+def _preceding_sibling(node) -> ts.Node | None:
     """Get the named sibling immediately before this node in the parent."""
     parent = node.parent
     if parent is None:

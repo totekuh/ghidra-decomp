@@ -6,11 +6,12 @@ Pure dict algorithms — no Ghidra dependency.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 
 logger = logging.getLogger(__name__)
 
 
-def callgraph_successors(callgraph: dict, address: str):
+def callgraph_successors(callgraph: dict, address: str) -> Iterator[str]:
     """Yield resolved successor addresses from a callgraph entry."""
     entry = callgraph.get(address)
     if not entry:
@@ -21,7 +22,7 @@ def callgraph_successors(callgraph: dict, address: str):
             yield tgt
 
 
-def callgraph_predecessors(callgraph: dict, address: str):
+def callgraph_predecessors(callgraph: dict, address: str) -> Iterator[str]:
     """Yield predecessor addresses from a callgraph entry."""
     entry = callgraph.get(address)
     if not entry:

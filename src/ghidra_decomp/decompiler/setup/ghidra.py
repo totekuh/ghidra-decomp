@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import click
 
@@ -20,7 +21,7 @@ def _build_vm_args(
     return args
 
 
-def _start_pyghidra(ghidra_path: Path | None, vm_args: list[str] | None = None):
+def _start_pyghidra(ghidra_path: Path | None, vm_args: list[str] | None = None) -> Any:
     """Import and start pyghidra, returning the module."""
     try:
         import pyghidra
@@ -89,7 +90,7 @@ def list_languages(*, ghidra_path: Path | None = None) -> None:
     click.echo(f"\n{len(descs)} language(s).")
 
 
-def _parse_address(program, value: str, *, label: str, param_hint: str):
+def _parse_address(program, value: str, *, label: str, param_hint: str) -> Any:
     """Parse an unsigned offset without passing a high-half integer through JPype."""
     try:
         addr_value = int(value, 0)

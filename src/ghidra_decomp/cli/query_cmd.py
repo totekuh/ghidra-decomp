@@ -30,7 +30,7 @@ def _resolve_or_fail(callgraph: dict, identifier: str) -> str:
 
 @click.group()
 @click.version_option(version=__version__, prog_name="ghidra-decomp-query")
-def query():
+def query() -> None:
     """Query a previously exported callgraph (no Ghidra needed)."""
 
 
@@ -40,7 +40,7 @@ def query():
 )
 @click.argument("source")
 @click.argument("dest")
-def query_reachable(output_dir: Path, source: str, dest: str):
+def query_reachable(output_dir: Path, source: str, dest: str) -> None:
     """Check if SOURCE can reach DEST in the call graph."""
     callgraph = _load_callgraph(output_dir)
     src = _resolve_or_fail(callgraph, source)
@@ -66,7 +66,7 @@ def query_reachable(output_dir: Path, source: str, dest: str):
 @click.argument(
     "output_dir", type=click.Path(exists=True, file_okay=False, path_type=Path)
 )
-def query_endpoints(output_dir: Path):
+def query_endpoints(output_dir: Path) -> None:
     """Find root and leaf functions in the call graph."""
     callgraph = _load_callgraph(output_dir)
     ep = find_endpoints(callgraph)
@@ -91,7 +91,7 @@ def query_endpoints(output_dir: Path):
     show_default=True,
     help="Maximum path depth.",
 )
-def query_paths(output_dir: Path, source: str, dest: str, max_depth: int):
+def query_paths(output_dir: Path, source: str, dest: str, max_depth: int) -> None:
     """Find all paths from SOURCE to DEST in the call graph."""
     callgraph = _load_callgraph(output_dir)
     src = _resolve_or_fail(callgraph, source)

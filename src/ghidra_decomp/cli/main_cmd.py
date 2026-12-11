@@ -406,7 +406,7 @@ def main(
     kernel_config: Path | None,
     no_tree_headers: bool,
     json_output: bool,
-):
+) -> None:
     """Decompile BINARY into a browsable source tree.
 
     Produces one .c file per function, plus JSON indexes for strings,

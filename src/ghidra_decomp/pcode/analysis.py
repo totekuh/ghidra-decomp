@@ -228,7 +228,7 @@ _MAX_NULL_GAP = 2
 _TRANSPARENT_OPS = frozenset({"CAST", "COPY", "INT_ZEXT", "INT_SEXT"})
 
 
-def _trace_to_load(varnode):
+def _trace_to_load(varnode) -> Any:
     """Walk the def-use chain backward through CAST/COPY to find a LOAD op."""
     seen: set[int] = set()
     current = varnode
@@ -296,7 +296,9 @@ def _extract_table_base(load_op) -> tuple[int, int] | None:
     return None
 
 
-def _scan_table_entries(mem, fm, base_int: int, stride: int, addr_factory):
+def _scan_table_entries(
+    mem, fm, base_int: int, stride: int, addr_factory
+) -> list[tuple[str, str]]:
     """Read pointer-sized entries from a table and resolve to functions."""
     if stride <= 0 or stride > 8:
         stride = 8

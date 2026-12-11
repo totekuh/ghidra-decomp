@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from ghidra_decomp.decompiler.worker import _thunk_target
 
@@ -115,7 +116,7 @@ _ADDRESS_TAKEN_REF_TYPES = frozenset({"DATA", "INDIRECTION"})
 _MAX_TABLE_SCAN = 512
 
 
-def _code_xrefs_to(addr, ref_manager, memory):
+def _code_xrefs_to(addr, ref_manager, memory) -> list[Any]:
     """Return references to *addr* whose source is in an executable block."""
     results = []
     for ref in ref_manager.getReferencesTo(addr):

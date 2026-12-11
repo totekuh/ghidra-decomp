@@ -14,7 +14,7 @@ def _has_or_operator(node) -> bool:
     return False
 
 
-def _collect_conditions_and_body(if_node):
+def _collect_conditions_and_body(if_node) -> tuple | None:
     """Walk nested single-if chains, collecting conditions and the innermost body.
 
     Returns (conditions_texts, innermost_body_node) or None if pattern doesn't match.

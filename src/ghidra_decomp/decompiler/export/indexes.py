@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
 from pathlib import Path
 
 import click
@@ -109,7 +110,7 @@ def write_indexes_and_manifest(
     separator = "\n" + ("/" * 80) + "\n\n"
     if combined:
 
-        def combined_chunks():
+        def combined_chunks() -> Generator[str, None, None]:
             for index, record in enumerate(records):
                 if index:
                     yield separator

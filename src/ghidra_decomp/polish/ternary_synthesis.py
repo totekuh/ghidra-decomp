@@ -6,7 +6,7 @@ from ._parser import apply_edits, node_text, parse
 from .prelude import get_indent, has_call_expression
 
 
-def _extract_single_assignment(branch):
+def _extract_single_assignment(branch) -> tuple | None:
     """Extract (var_name, rhs_text) from a branch that is a single assignment.
 
     Branch can be compound_statement with one expression_statement,

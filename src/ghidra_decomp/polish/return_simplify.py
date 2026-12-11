@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import tree_sitter as ts
+
 from ._parser import apply_edits, node_text, parse
 from .prelude import get_indent, is_zero, negate_condition
 
@@ -18,14 +20,14 @@ def _is_one(node) -> bool:
     return False
 
 
-def _get_return_expr(return_stmt):
+def _get_return_expr(return_stmt) -> ts.Node | None:
     for child in return_stmt.named_children:
         if child.type != "return":
             return child
     return None
 
 
-def _extract_single_return(consequence):
+def _extract_single_return(consequence) -> ts.Node | None:
     if consequence is None:
         return None
     if consequence.type == "return_statement":

@@ -15,7 +15,7 @@ _PASSTHROUGH_OPS = frozenset(
 )
 
 
-def _trace_backward(varnode):
+def _trace_backward(varnode) -> Any:
     """Walk backward through COPY/CAST-only chains to the origin varnode.
 
     Returns the origin varnode.  Stops at the first non-passthrough defining
@@ -139,7 +139,7 @@ def _alloc_reaches_return_register(entry: dict[str, Any], ops_raw: list) -> bool
     return False
 
 
-def _find_alloc_call_op(ops_raw: list, call_seq: int):
+def _find_alloc_call_op(ops_raw: list, call_seq: int) -> Any:
     """Find the CALL op at a given sequence number."""
     for op in ops_raw:
         try:

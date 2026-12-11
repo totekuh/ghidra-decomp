@@ -23,7 +23,7 @@ try:
     from ..pcode import _varnode_key
 except ImportError:  # pragma: no cover - fallback for older installs
 
-    def _varnode_key(vn):  # type: ignore[misc]
+    def _varnode_key(vn) -> tuple:  # type: ignore[misc]
         defop = vn.getDef()
         def_time = defop.getSeqnum().getTime() if defop is not None else -1
         return (space_name(vn), int(vn.getOffset()), int(vn.getSize()), def_time)

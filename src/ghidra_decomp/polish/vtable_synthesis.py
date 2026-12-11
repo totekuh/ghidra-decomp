@@ -7,6 +7,8 @@ typedefs and arrow notation.
 
 from __future__ import annotations
 
+import tree_sitter as ts
+
 from ._parser import apply_edits, node_text, parse
 
 
@@ -70,7 +72,7 @@ def _extract_vtable_call(call_node) -> tuple[str, int, str] | None:
     return base_var, offset, first_arg
 
 
-def _unwrap_parens(node):
+def _unwrap_parens(node) -> ts.Node | None:
     """Unwrap one level of parenthesized_expression."""
     if node.type != "parenthesized_expression":
         return None
@@ -79,7 +81,7 @@ def _unwrap_parens(node):
     return None
 
 
-def _get_cast_operand(cast_node):
+def _get_cast_operand(cast_node) -> ts.Node | None:
     """Get the operand of a cast_expression (the thing being cast)."""
     children = cast_node.children
     past_close_paren = False

@@ -99,6 +99,17 @@ def get_indent(node, source: str) -> str:
     return source[line_start : node.start_byte]
 
 
+def is_zero(node) -> bool:
+    """Check if a node is a zero literal, including parenthesized forms."""
+    if node is None:
+        return False
+    if node.type == "number_literal":
+        return node_text(node) in ZERO_LITERALS
+    if node.type == "parenthesized_expression" and node.named_child_count == 1:
+        return is_zero(node.named_children[0])
+    return False
+
+
 def line_byte_range(node, source: str) -> tuple[int, int]:
     """Get byte range for the full line(s) containing a statement."""
     start = node.start_byte

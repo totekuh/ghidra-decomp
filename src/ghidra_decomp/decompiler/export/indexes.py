@@ -90,14 +90,18 @@ def write_indexes_and_manifest(
     total: int,
     allocators: dict | None,
     all_stack_entries: list[dict] | None = None,
+    strings: list[dict] | None = None,
+    symbols: list[dict] | None = None,
 ) -> None:
     """Write program-wide indexes, secondary products, and manifest."""
     from ghidra.framework import Application
 
-    strings = _extract_strings(program)
+    if strings is None:
+        strings = _extract_strings(program)
     imports = _extract_imports(program)
     exports = _extract_exports(program)
-    symbols = _extract_symbols(program)
+    if symbols is None:
+        symbols = _extract_symbols(program)
     types = _extract_types(program)
     sections = _extract_sections(program)
 

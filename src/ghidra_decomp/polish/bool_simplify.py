@@ -3,17 +3,12 @@
 from __future__ import annotations
 
 from ._parser import apply_edits, node_text, parse
-from .prelude import ZERO_LITERALS
+from .prelude import is_zero
 
 _OPPOSITE_OP = {"!=": "==", "==": "!="}
 
 
-def _is_zero(node) -> bool:
-    if node.type == "number_literal":
-        return node_text(node) in ZERO_LITERALS
-    if node.type == "parenthesized_expression" and node.named_child_count == 1:
-        return _is_zero(node.named_children[0])
-    return False
+_is_zero = is_zero
 
 
 def _is_boolean_context(node) -> bool:

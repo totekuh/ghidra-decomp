@@ -131,6 +131,8 @@ def _export_all(
         all_alloc_entries,
         wrapper_candidates,
         all_stack_entries,
+        strings,
+        symbols,
     ) = write_function_artifacts(
         program,
         functions,
@@ -174,6 +176,8 @@ def _export_all(
         discovered_count=len(discovered),
         total=total,
         allocators=allocators,
+        strings=strings,
+        symbols=symbols,
     )
 
 

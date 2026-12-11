@@ -3,18 +3,9 @@
 from __future__ import annotations
 
 from ._parser import apply_edits, node_text, parse
-from .prelude import ZERO_LITERALS, get_indent, negate_condition
+from .prelude import get_indent, is_zero, negate_condition
 
-
-def _is_zero(node) -> bool:
-    if node is None:
-        return False
-    if node.type == "number_literal":
-        return node_text(node) in ZERO_LITERALS
-    if node.type == "parenthesized_expression" and node.named_child_count == 1:
-        return _is_zero(node.named_children[0])
-    return False
-
+_is_zero = is_zero
 
 _ONE_LITERALS = frozenset({"1", "1U", "1u", "1L", "1l", "1UL", "1ul"})
 

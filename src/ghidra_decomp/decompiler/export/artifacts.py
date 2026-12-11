@@ -44,8 +44,20 @@ def write_function_artifacts(
     polish: bool,
     reusable: dict,
     resume_source: Path | None,
-) -> tuple[list[dict], dict[str, dict], list[dict], dict[str, dict], list[dict]]:
-    """Write per-function .c/.s/.json files, return records and alloc data."""
+) -> tuple[
+    list[dict],
+    dict[str, dict],
+    list[dict],
+    dict[str, dict],
+    list[dict],
+    list[dict],
+    list[dict],
+]:
+    """Write per-function .c/.s/.json files, return records and alloc data.
+
+    Also returns the extracted strings and symbols lists so callers can
+    reuse them without re-iterating the program listing.
+    """
     func_dir = output / "functions"
     assembly_dir = output / "assembly"
 
@@ -226,6 +238,8 @@ def write_function_artifacts(
         all_alloc_entries,
         wrapper_candidates,
         all_stack_entries,
+        strings,
+        symbols,
     )
 
 

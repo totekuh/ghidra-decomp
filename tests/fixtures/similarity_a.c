@@ -43,5 +43,6 @@ __attribute__((used)) u32 entry_a(void) {
     result = rotate_mix(result, 0xa5a5a5a5U);
     result = xor_fold(result);
     global_a = triple_add(result, 1, 2);
+    if (global_a == 0xffffffffU) abort_handler();
     return global_a;
 }

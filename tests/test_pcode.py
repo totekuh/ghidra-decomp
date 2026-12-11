@@ -407,7 +407,11 @@ def test_calls_resolve_callee_and_positional_args():
     src = FakeVarnode(0x400)
     call = FakeOp("CALL", None, [target, dst, src, const(0x40)])
     program = fake_program(
-        functions={"00128104": SimpleNamespace(getName=lambda: "memmove")}
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "memmove", hasNoReturn=lambda: False
+            )
+        }
     )
 
     payload = serialize_high_function(
@@ -419,6 +423,7 @@ def test_calls_resolve_callee_and_positional_args():
     assert entry["op"] == "CALL"
     assert entry["callee"] == "memmove"
     assert entry["callee_addr"] == "00128104"
+    assert entry["has_no_return"] is False
     # input[0] is the target; the args are input[1:], in order.
     assert len(entry["args"]) == 3
     assert entry["args"][2] == {"const": 0x40, "size": 4}
@@ -428,6 +433,7 @@ def test_callind_resolves_callee_when_target_is_known():
     target_func = SimpleNamespace(
         getName=lambda: "blit_gray",
         getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00128200"),
+        hasNoReturn=lambda: False,
     )
     call = FakeOp(
         "CALLIND",
@@ -458,7 +464,44 @@ def test_callind_has_null_callee_for_unresolvable_target():
     assert entry["op"] == "CALLIND"
     assert entry["callee"] is None
     assert entry["callee_addr"] == "register:100"
+    assert entry["has_no_return"] is False
     assert len(entry["args"]) == 1
+
+
+def test_call_has_no_return_true_for_noreturn_callee():
+    target = FakeVarnode(0x128104, space="ram", addr="00128104")
+    call = FakeOp("CALL", None, [target])
+    program = fake_program(
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "abort", hasNoReturn=lambda: True
+            )
+        }
+    )
+    payload = serialize_high_function(
+        fake_high_function([call]), fake_func(), program, schema_version=SCHEMA
+    )
+    entry = payload["calls"][0]
+    assert entry["callee"] == "abort"
+    assert entry["has_no_return"] is True
+
+
+def test_call_has_no_return_false_for_normal_callee():
+    target = FakeVarnode(0x128104, space="ram", addr="00128104")
+    call = FakeOp("CALL", None, [target])
+    program = fake_program(
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "printf", hasNoReturn=lambda: False
+            )
+        }
+    )
+    payload = serialize_high_function(
+        fake_high_function([call]), fake_func(), program, schema_version=SCHEMA
+    )
+    entry = payload["calls"][0]
+    assert entry["callee"] == "printf"
+    assert entry["has_no_return"] is False
 
 
 def test_resolve_indirect_calls_ram_space_target():
@@ -1145,7 +1188,11 @@ def test_call_arg_types_from_high_variable():
     src = FakeVarnode(0x400, high=src_high)
     call = FakeOp("CALL", None, [target, dst, src])
     program = fake_program(
-        functions={"00128104": SimpleNamespace(getName=lambda: "do_copy")}
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "do_copy", hasNoReturn=lambda: False
+            )
+        }
     )
 
     payload = serialize_high_function(
@@ -1165,7 +1212,11 @@ def test_call_arg_types_null_for_constants_and_untyped():
     untyped_vn = FakeVarnode(0x400)
     call = FakeOp("CALL", None, [target, typed_vn, const(0x40), untyped_vn])
     program = fake_program(
-        functions={"00128104": SimpleNamespace(getName=lambda: "memcpy")}
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "memcpy", hasNoReturn=lambda: False
+            )
+        }
     )
 
     payload = serialize_high_function(
@@ -1201,7 +1252,11 @@ def test_call_return_type_from_high_variable():
     ret_vn = FakeVarnode(0x500, size=8, high=ret_high)
     call = FakeOp("CALL", ret_vn, [target, FakeVarnode(0x300)])
     program = fake_program(
-        functions={"00128104": SimpleNamespace(getName=lambda: "alloc_priv")}
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "alloc_priv", hasNoReturn=lambda: False
+            )
+        }
     )
 
     payload = serialize_high_function(
@@ -1216,7 +1271,11 @@ def test_call_return_type_null_when_no_output():
     target = FakeVarnode(0x128104, space="ram", addr="00128104")
     call = FakeOp("CALL", None, [target, FakeVarnode(0x300)])
     program = fake_program(
-        functions={"00128104": SimpleNamespace(getName=lambda: "free")}
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "free", hasNoReturn=lambda: False
+            )
+        }
     )
 
     payload = serialize_high_function(

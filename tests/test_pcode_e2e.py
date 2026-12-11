@@ -67,6 +67,7 @@ def test_pcode_sidecars_are_produced_and_registered(pcode_corpus):
         assert isinstance(payload["has_no_return"], bool)
         for call in payload["calls"]:
             assert "return_type" in call
+            assert isinstance(call["has_no_return"], bool)
 
 
 def test_pcode_schema_version_is_current(pcode_corpus):

@@ -174,6 +174,7 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
         inputs = _op_inputs(op)
         callee_name: str | None = None
         callee_addr: str | None = None
+        callee_no_return = False
         if inputs and mnemonic in _CALL_OPS:
             target = inputs[0]
             try:
@@ -185,6 +186,7 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
                         func = fm.getFunctionContaining(addr)
                     if func is not None:
                         callee_name = func.getName()
+                        callee_no_return = bool(func.hasNoReturn())
             except Exception:  # noqa: BLE001
                 _log.warning(
                     "failed to resolve callee address for CALL op", exc_info=True
@@ -215,6 +217,7 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
                 "op": mnemonic,
                 "callee": callee_name,
                 "callee_addr": callee_addr,
+                "has_no_return": callee_no_return,
                 "args": args,
                 "arg_types": arg_types,
                 "return_type": return_type,

@@ -315,6 +315,12 @@ def test_architecture_function_artifacts_and_assembly(architecture_corpus):
         if binary.name == "multiarch_riscv64":
             assert {length for _, length in instructions} == {2, 4}
 
+        assert function["instruction_count"] == len(instructions)
+        sim_hash = function["similarity_hash"]
+        assert isinstance(sim_hash, str)
+        assert len(sim_hash) == 16
+        assert all(c in "0123456789abcdef" for c in sim_hash)
+
         sidecar = load_json(output, artifacts["sidecar"])
         expected = json.loads(json.dumps(function))
         expected["artifacts"].pop("sidecar_sha256")

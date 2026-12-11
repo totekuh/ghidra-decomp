@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from typing import Any
 
@@ -10,20 +11,31 @@ from ghidra_decomp.decompiler.worker import _thunk_target
 logger = logging.getLogger(__name__)
 
 
-def _disassemble_function(program, func) -> str:
-    """Return addressed assembly with raw instruction bytes."""
+def compute_similarity_hash(mnemonics: list[str]) -> str | None:
+    """SHA-256 prefix over uppercased mnemonic sequence. None if empty."""
+    if not mnemonics:
+        return None
+    return hashlib.sha256("\n".join(m.upper() for m in mnemonics).encode()).hexdigest()[
+        :16
+    ]
+
+
+def _disassemble_function(program, func) -> tuple[str, str | None, int]:
+    """Return (assembly_text, similarity_hash, instruction_count)."""
     listing = program.getListing()
-    lines = []
+    lines: list[str] = []
+    mnemonics: list[str] = []
     for instr in listing.getInstructions(func.getBody(), True):
         addr = instr.getAddress()
         raw_bytes = " ".join(f"{int(value) & 0xFF:02x}" for value in instr.getBytes())
-        mnemonic = instr.getMnemonicString()
+        mnemonic = str(instr.getMnemonicString())
+        mnemonics.append(mnemonic)
         num_ops = instr.getNumOperands()
         operands = ", ".join(
             instr.getDefaultOperandRepresentation(i) for i in range(num_ops)
         )
         lines.append(f"{addr}:  {raw_bytes:<24}  {mnemonic:<10} {operands}\n")
-    return "".join(lines)
+    return "".join(lines), compute_similarity_hash(mnemonics), len(mnemonics)
 
 
 def _extract_function_references(program, func) -> tuple[list[dict], list[dict]]:

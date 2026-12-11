@@ -28,6 +28,8 @@ from conftest import (
     sha256_of,
 )
 
+from ghidra_decomp.artifacts import SCHEMA_VERSION
+
 pytestmark = pytest.mark.e2e
 
 GOLDEN_FUNCTION = "RTMPDeFragmentDataFrame"
@@ -71,7 +73,7 @@ def test_pcode_schema_version_is_current(pcode_corpus):
         payload = json.loads(
             (pcode_corpus / record["artifacts"]["pcode"]).read_text(encoding="utf-8")
         )
-        assert payload["schema_version"] == 9
+        assert payload["schema_version"] == SCHEMA_VERSION
 
 
 def test_varnode_types_carry_pointer_markers(pcode_corpus):

@@ -102,7 +102,9 @@ def write_function_artifacts(
             continue
 
         header = _func_header_comment(func)
-        assembly = _disassemble_function(program, func)
+        assembly, similarity_hash, instruction_count = _disassemble_function(
+            program, func
+        )
         atomic_write_text(assembly_path, assembly)
 
         status: str
@@ -195,6 +197,8 @@ def write_function_artifacts(
         record.update(
             {
                 "schema_version": SCHEMA_VERSION,
+                "similarity_hash": similarity_hash,
+                "instruction_count": instruction_count,
                 "calls": calls,
                 "called_by": [],
                 "references": references,

@@ -42,14 +42,16 @@ def _extract_basic_blocks(program, func) -> list[dict]:
     """Extract instruction-level basic blocks and CFG edges for a function."""
     try:
         from ghidra.program.model.block import BasicBlockModel
+        from ghidra.util.task import TaskMonitor
 
+        monitor = TaskMonitor.DUMMY
         model = BasicBlockModel(program)
         blocks: list[dict] = []
-        block_iter = model.getCodeBlocksContaining(func.getBody(), None)
+        block_iter = model.getCodeBlocksContaining(func.getBody(), monitor)
         while block_iter.hasNext():
             block = block_iter.next()
             successors: list[dict] = []
-            dest_iter = block.getDestinations(None)
+            dest_iter = block.getDestinations(monitor)
             while dest_iter.hasNext():
                 ref = dest_iter.next()
                 successors.append(

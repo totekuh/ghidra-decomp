@@ -48,14 +48,18 @@ def _run_with_blocks(blocks):
     )
     mock_class = lambda _program: mock_model_instance
     fake_block_module = SimpleNamespace(BasicBlockModel=mock_class)
+    fake_task_module = SimpleNamespace(TaskMonitor=SimpleNamespace(DUMMY="dummy"))
     fake_ghidra = SimpleNamespace(
-        program=SimpleNamespace(model=SimpleNamespace(block=fake_block_module))
+        program=SimpleNamespace(model=SimpleNamespace(block=fake_block_module)),
+        util=SimpleNamespace(task=fake_task_module),
     )
     modules = {
         "ghidra": fake_ghidra,
         "ghidra.program": fake_ghidra.program,
         "ghidra.program.model": fake_ghidra.program.model,
         "ghidra.program.model.block": fake_block_module,
+        "ghidra.util": fake_ghidra.util,
+        "ghidra.util.task": fake_task_module,
     }
     with patch.dict(sys.modules, modules):
         func = SimpleNamespace(getBody=lambda: "body")

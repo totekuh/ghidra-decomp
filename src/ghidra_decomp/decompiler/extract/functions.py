@@ -490,6 +490,7 @@ def _extract_function_record(
             ),
         },
         "is_thunk": func.isThunk(),
+        "has_no_return": bool(func.hasNoReturn()),
         "thunk": _thunk_target(func),
         "stack_frame": {
             "frame_size": stack_frame.getFrameSize(),

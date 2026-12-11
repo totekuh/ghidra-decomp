@@ -65,6 +65,7 @@ def serialize_high_function_with_context(
         "schema_version": schema_version,
         "function": func.getName(),
         "entry": entry,
+        "has_no_return": bool(func.hasNoReturn()),
         "body_ranges": body_ranges,
         "arch": _arch(program),
         "ops": ops,

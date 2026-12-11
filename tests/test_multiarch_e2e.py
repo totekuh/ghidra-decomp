@@ -265,6 +265,7 @@ def test_architecture_function_artifacts_and_assembly(architecture_corpus):
         # These fixtures define no thunks, so the block must be absent for all
         # of them rather than merely falsy.
         assert function["is_thunk"] is False
+        assert isinstance(function["has_no_return"], bool)
         assert function["thunk"] is None
         assert function["body_ranges"]
         artifacts = function["artifacts"]

@@ -32,6 +32,11 @@ __attribute__((noinline, used)) u32 triple_add(u32 a, u32 b, u32 c) {
     return a + b + c;
 }
 
+/* Noreturn function for has_no_return flag testing */
+__attribute__((noreturn, noinline, used)) void abort_handler(void) {
+    while(1) {}
+}
+
 __attribute__((used)) u32 entry_a(void) {
     static const int values[] = {1, -2, 3, 4};
     u32 result = sum_positive(values, 4);

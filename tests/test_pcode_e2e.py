@@ -63,7 +63,8 @@ def test_pcode_sidecars_are_produced_and_registered(pcode_corpus):
         assert pcode_path.is_file()
         assert sha256_of(pcode_path) == record["artifacts"]["pcode_sha256"]
         payload = json.loads(pcode_path.read_text(encoding="utf-8"))
-        assert {"ops", "varnodes", "blocks", "calls"} <= set(payload)
+        assert {"ops", "varnodes", "blocks", "calls", "has_no_return"} <= set(payload)
+        assert isinstance(payload["has_no_return"], bool)
         for call in payload["calls"]:
             assert "return_type" in call
 

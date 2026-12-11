@@ -41,6 +41,16 @@ def test_similarity_hash_present(similarity_corpora):
             assert isinstance(h, str)
             assert len(h) == 16
             assert all(c in "0123456789abcdef" for c in h)
+            assert isinstance(func["has_no_return"], bool)
+
+
+def test_noreturn_flag(similarity_corpora):
+    out_a, _out_b = similarity_corpora
+    funcs_a = _function_map(out_a)
+    assert funcs_a["abort_handler"]["has_no_return"] is True
+    for name in ("rotate_mix", "sum_positive", "xor_fold", "triple_add"):
+        if name in funcs_a:
+            assert funcs_a[name]["has_no_return"] is False
 
 
 def test_shared_functions_match(similarity_corpora):

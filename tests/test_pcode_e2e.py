@@ -448,6 +448,29 @@ def test_string_value_absent_for_non_string_args(string_value_corpus):
                     assert len(arg["string_value"]) > 0
 
 
+def test_string_args_propagate_to_callgraph_called_by(string_value_corpus):
+    """string_value on pcode CALL args propagates into callgraph called_by."""
+    callgraph = load_json(string_value_corpus, "callgraph.json")
+    snprintf_entries = [
+        entry for entry in callgraph.values() if entry["name"] == "snprintf"
+    ]
+    assert snprintf_entries, "snprintf not found in callgraph"
+    snprintf = snprintf_entries[0]
+    callers_with_string_args = [
+        cb for cb in snprintf.get("called_by", []) if "string_args" in cb
+    ]
+    assert callers_with_string_args, (
+        "no called_by entries have string_args; "
+        f"called_by = {snprintf.get('called_by', [])}"
+    )
+    all_strings = [
+        v for cb in callers_with_string_args for v in cb["string_args"].values()
+    ]
+    assert any("LOGIN" in s for s in all_strings), (
+        f"expected LOGIN format string in string_args; got {all_strings}"
+    )
+
+
 # ── Golden acceptance (real driver sample) ───────────────────────────
 
 

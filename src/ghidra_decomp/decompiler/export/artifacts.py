@@ -234,7 +234,7 @@ def write_function_artifacts(
         records.append(record)
         record_by_address[addr] = record
 
-    _backfill_callers(records, record_by_address)
+    _backfill_callers(records, record_by_address, all_pcode_calls)
     _resolve_address_taken(program, records, record_by_address)
 
     for record in records:
@@ -259,22 +259,40 @@ def write_function_artifacts(
     )
 
 
-def _backfill_callers(records: list[dict], record_by_address: dict[str, dict]) -> None:
+def _backfill_callers(
+    records: list[dict],
+    record_by_address: dict[str, dict],
+    all_pcode_calls: dict[str, list[dict]] | None = None,
+) -> None:
     """Populate called_by from calls, then deduplicate."""
     for caller in records:
+        pcode_by_site: dict[str, dict] = {}
+        if all_pcode_calls:
+            for pc in all_pcode_calls.get(caller["address"], []):
+                cs = pc.get("call_site")
+                if cs:
+                    pcode_by_site[cs] = pc
         for call in caller["calls"]:
             target = record_by_address.get(
                 call["target_function_address"] or call["target_address"]
             )
             if target is not None:
-                target["called_by"].append(
-                    {
-                        "call_site": call["call_site"],
-                        "address": caller["address"],
-                        "name": caller["name"],
-                        "reference_type": call["reference_type"],
+                entry = {
+                    "call_site": call["call_site"],
+                    "address": caller["address"],
+                    "name": caller["name"],
+                    "reference_type": call["reference_type"],
+                }
+                matched = pcode_by_site.get(call["call_site"])
+                if matched:
+                    string_args = {
+                        str(i): arg["string_value"]
+                        for i, arg in enumerate(matched.get("args", []))
+                        if "string_value" in arg
                     }
-                )
+                    if string_args:
+                        entry["string_args"] = string_args
+                target["called_by"].append(entry)
 
     for record in records:
         record["called_by"] = list(

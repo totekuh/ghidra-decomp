@@ -175,6 +175,8 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
         if mnemonic not in _CALL_OPS:
             continue
         inputs = _op_inputs(op)
+        seqnum = op.getSeqnum()
+        call_site = str(seqnum.getTarget().toString()) if seqnum else None
         callee_name: str | None = None
         callee_addr: str | None = None
         callee_no_return = False
@@ -223,6 +225,7 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
         out.append(
             {
                 "seq": seq,
+                "call_site": call_site,
                 "op": mnemonic,
                 "callee": callee_name,
                 "callee_addr": callee_addr,

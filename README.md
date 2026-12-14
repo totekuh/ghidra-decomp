@@ -123,7 +123,7 @@ resolve efficiently.
 By default, decompiled pseudocode is run through a post-processing pipeline that
 rewrites Ghidra's output into more readable C without changing semantics —
 `while`→`for` loops, `x = x + 1`→`x += 1`, `if (c) { return 1; } return 0;`→
-`return c;`, struct-field and vtable synthesis on stripped binaries, and more.
+`return (c) != 0;`, struct-field and vtable synthesis on stripped binaries, and more.
 Pass `--no-polish` to get Ghidra's raw output instead. Each function's sidecar
 records whether it was polished.
 

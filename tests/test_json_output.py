@@ -79,7 +79,7 @@ def test_json_flag_decompile_outputs_json(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("ghidra_decomp.cli.main_cmd.decompile_binary", fake_decompile)
 
     result = CliRunner().invoke(main, [str(binary), "-o", str(output), "--json"])
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 2, result.output
 
     parsed = json.loads(result.output)
     assert parsed["functions_total"] == 10

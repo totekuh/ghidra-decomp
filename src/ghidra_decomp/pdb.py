@@ -158,14 +158,18 @@ def fetch_pdb(info: RsdsInfo, cache_dir: Path) -> Path | None:
         if pdb_bytes is None:
             return None
 
+    if not pdb_bytes.startswith(b"Microsoft C/C++ MSF 7.00\r\n"):
+        logger.warning("downloaded PDB does not have MSF magic, discarding")
+        return None
+
     cached.parent.mkdir(parents=True, exist_ok=True)
     tmp = None
     try:
         fd, tmp = tempfile.mkstemp(dir=cached.parent, suffix=".tmp")
         import os
 
-        os.write(fd, pdb_bytes)
-        os.close(fd)
+        with os.fdopen(fd, "wb") as f:
+            f.write(pdb_bytes)
         Path(tmp).replace(cached)
     except OSError:
         logger.warning("failed to write PDB to local cache", exc_info=True)
@@ -201,9 +205,12 @@ def prompt_pdb_fetch(info: RsdsInfo) -> bool:
     )
     try:
         answer = input().strip().lower()
-    except (EOFError, KeyboardInterrupt):
+    except EOFError:
         click.echo()
         return False
+    except KeyboardInterrupt:
+        click.echo()
+        raise
     return answer in ("", "y", "yes")
 
 

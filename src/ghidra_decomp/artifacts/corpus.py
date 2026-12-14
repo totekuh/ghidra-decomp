@@ -98,7 +98,7 @@ def _owned_complete_manifest(output: Path) -> bool:
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        logger.debug("failed to read or parse manifest.json", exc_info=True)
+        logger.warning("failed to read or parse manifest.json", exc_info=True)
         return False
     return (
         isinstance(manifest, dict)
@@ -154,7 +154,7 @@ def _backup_generation(output: Path, backup: Path) -> int:
     try:
         return int(generation)
     except ValueError:
-        logger.debug("failed to parse backup generation number", exc_info=True)
+        logger.warning("failed to parse backup generation number", exc_info=True)
         return -1
 
 

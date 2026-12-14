@@ -130,7 +130,7 @@ class TestPdbCaching:
 
     def test_fetch_writes_to_correct_cache_path(self, tmp_path, monkeypatch):
         info = parse_rsds(PE_EXE)
-        fake_content = b"downloaded pdb bytes"
+        fake_content = b"Microsoft C/C++ MSF 7.00\r\n" + b"downloaded pdb bytes"
         monkeypatch.setattr("ghidra_decomp.pdb._download", lambda url: fake_content)
 
         result = fetch_pdb(info, tmp_path)
@@ -145,7 +145,7 @@ class TestPdbCaching:
         def counting_download(url):
             nonlocal call_count
             call_count += 1
-            return b"pdb data"
+            return b"Microsoft C/C++ MSF 7.00\r\n" + b"pdb data"
 
         monkeypatch.setattr("ghidra_decomp.pdb._download", counting_download)
 

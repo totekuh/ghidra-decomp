@@ -21,6 +21,7 @@ def _extract_strings(program) -> list[dict]:
     fm = program.getFunctionManager()
     listing = program.getListing()
     strings = []
+    skipped = 0
 
     for data in listing.getDefinedData(True):
         try:
@@ -61,7 +62,10 @@ def _extract_strings(program) -> list[dict]:
             )
         except Exception as exc:
             logger.warning("failed to extract string item: %s", exc, exc_info=True)
+            skipped += 1
             continue
+    if skipped:
+        logger.warning("skipped %d items during string extraction", skipped)
 
     return strings
 
@@ -70,6 +74,7 @@ def _extract_imports(program) -> list[dict]:
     """Extract imported (external) functions."""
     fm = program.getFunctionManager()
     imports = []
+    skipped = 0
 
     for func in fm.getExternalFunctions():
         try:
@@ -91,7 +96,10 @@ def _extract_imports(program) -> list[dict]:
             )
         except Exception as exc:
             logger.warning("failed to extract import: %s", exc, exc_info=True)
+            skipped += 1
             continue
+    if skipped:
+        logger.warning("skipped %d items during import extraction", skipped)
 
     return imports
 
@@ -100,6 +108,7 @@ def _extract_exports(program) -> list[dict]:
     """Extract one primary or global symbol for each exported entry point."""
     symbol_table = program.getSymbolTable()
     exports: dict[str, tuple[bool, bool, dict]] = {}
+    skipped = 0
 
     for symbol in symbol_table.getAllSymbols(True):
         try:
@@ -123,7 +132,10 @@ def _extract_exports(program) -> list[dict]:
                 exports[address] = candidate
         except Exception as exc:
             logger.warning("failed to extract export: %s", exc, exc_info=True)
+            skipped += 1
             continue
+    if skipped:
+        logger.warning("skipped %d items during export extraction", skipped)
 
     return [candidate[2] for candidate in exports.values()]
 
@@ -152,6 +164,7 @@ def _extract_symbols(program) -> list[dict]:
     listing = program.getListing()
     skip_types = {SymbolType.FUNCTION, SymbolType.PARAMETER, SymbolType.LOCAL_VAR}
     symbols = []
+    skipped = 0
 
     for symbol in symbol_table.getAllSymbols(True):
         try:
@@ -179,7 +192,10 @@ def _extract_symbols(program) -> list[dict]:
             symbols.append(entry)
         except Exception as exc:
             logger.warning("failed to extract symbol: %s", exc, exc_info=True)
+            skipped += 1
             continue
+    if skipped:
+        logger.warning("skipped %d items during symbol extraction", skipped)
 
     return symbols
 
@@ -188,6 +204,7 @@ def _extract_sections(program) -> list[dict]:
     """Extract memory sections/segments with permissions."""
     memory = program.getMemory()
     sections = []
+    skipped = 0
 
     for block in memory.getBlocks():
         try:
@@ -210,6 +227,9 @@ def _extract_sections(program) -> list[dict]:
             )
         except Exception as exc:
             logger.warning("failed to extract section: %s", exc, exc_info=True)
+            skipped += 1
             continue
+    if skipped:
+        logger.warning("skipped %d items during section extraction", skipped)
 
     return sections

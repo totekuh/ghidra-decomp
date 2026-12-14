@@ -247,7 +247,7 @@ class TestFetchPdb:
 
     def test_downloads_on_cache_miss(self, tmp_path, monkeypatch):
         info = RsdsInfo(guid="AABB", age=1, pdb_name="test.pdb", pdb_path="test.pdb")
-        pdb_content = b"downloaded pdb data"
+        pdb_content = b"Microsoft C/C++ MSF 7.00\r\n" + b"downloaded pdb data"
 
         def fake_download(url):
             return pdb_content

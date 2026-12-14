@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 import click
@@ -536,6 +537,16 @@ def main(
             click.echo(json.dumps(_build_json_summary(binary, output), indent=2))
         else:
             _echo(f"\nDone. Output at: {output}")
+
+        manifest_path = output / "manifest.json"
+        if manifest_path.exists():
+            _counts = json.loads(manifest_path.read_text(encoding="utf-8")).get("counts", {})
+            if _counts.get("failed", 0) > 0:
+                sys.exit(2)
+    except Exception as exc:
+        if json_output:
+            click.echo(json.dumps({"error": str(exc)}))
+        raise
     finally:
         _quiet = False
 

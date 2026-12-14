@@ -1,6 +1,7 @@
 """Query command group (standalone, no Ghidra needed)."""
 
 import json
+import sys
 from pathlib import Path
 
 import click
@@ -18,7 +19,13 @@ def _load_callgraph(output_dir: Path) -> dict:
     cg_path = output_dir / "callgraph.json"
     if not cg_path.is_file():
         raise click.ClickException(f"No callgraph.json in {output_dir}")
-    return dict(json.loads(cg_path.read_text(encoding="utf-8")))
+    try:
+        data = json.loads(cg_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise click.ClickException(f"Failed to read {cg_path}: {e}") from e
+    if not isinstance(data, dict):
+        raise click.ClickException(f"{cg_path} root is not an object")
+    return data
 
 
 def _resolve_or_fail(callgraph: dict, identifier: str) -> str:
@@ -46,7 +53,7 @@ def query_reachable(output_dir: Path, source: str, dest: str) -> None:
     src = _resolve_or_fail(callgraph, source)
     dst = _resolve_or_fail(callgraph, dest)
     reached = is_reachable(callgraph, src, dst)
-    paths = find_all_paths(callgraph, src, dst) if reached else []
+    paths = find_all_paths(callgraph, src, dst, max_results=100) if reached else []
     if reached:
         click.echo(
             f"Reachable: {callgraph[src]['name']} -> {callgraph[dst]['name']}"
@@ -60,6 +67,7 @@ def query_reachable(output_dir: Path, source: str, dest: str) -> None:
         click.echo(
             f"Not reachable: {callgraph[src]['name']} -> {callgraph[dst]['name']}"
         )
+        sys.exit(1)
 
 
 @query.command("endpoints")

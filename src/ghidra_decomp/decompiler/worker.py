@@ -395,6 +395,8 @@ def _decompile_functions(
         existing = getattr(local, "decomp", None)
         if existing is None:
             existing = DecompInterface()
+            with opened_lock:
+                opened.append(existing)
             existing.openProgram(program)
             options = DecompileOptions()
             options.grabFromProgram(program)
@@ -403,8 +405,6 @@ def _decompile_functions(
             existing.setOptions(options)
             local.decomp = existing
             local.monitor = ConsoleTaskMonitor()
-            with opened_lock:
-                opened.append(existing)
         return existing, local.monitor
 
     def work(func) -> tuple[str, Any]:
@@ -469,32 +469,36 @@ def _decompile_functions(
                 for func in functions:
                     f = pool.submit(work, func)
                     future_to_addr[f] = func.getEntryPoint().toString()
-                with click.progressbar(
-                    length=len(future_to_addr), label="Decompiling", show_pos=True
-                ) as bar:
-                    for future in as_completed(future_to_addr):
-                        try:
-                            address, outcome = future.result()
-                        except Exception as exc:
-                            address = future_to_addr[future]
-                            logger.warning(
-                                "worker future raised for %s",
-                                address,
-                                exc_info=True,
-                            )
-                            outcome = (
-                                STATUS_FAILED,
-                                f"worker exception: {exc}",
-                                "",
-                                [],
-                                None,
-                                None,
-                                None,
-                                [],
-                                None,
-                            )
-                        results[address] = outcome
-                        bar.update(1)
+                try:
+                    with click.progressbar(
+                        length=len(future_to_addr), label="Decompiling", show_pos=True
+                    ) as bar:
+                        for future in as_completed(future_to_addr):
+                            try:
+                                address, outcome = future.result()
+                            except Exception as exc:
+                                address = future_to_addr[future]
+                                logger.warning(
+                                    "worker future raised for %s",
+                                    address,
+                                    exc_info=True,
+                                )
+                                outcome = (
+                                    STATUS_FAILED,
+                                    f"worker exception: {exc}",
+                                    "",
+                                    [],
+                                    None,
+                                    None,
+                                    None,
+                                    [],
+                                    None,
+                                )
+                            results[address] = outcome
+                            bar.update(1)
+                except (Exception, KeyboardInterrupt):
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
     finally:
         for decomp in opened:
             decomp.dispose()

@@ -13,8 +13,9 @@ import click
 from ghidra_decomp.alloc_map import (
     build_alloc_entries,
     build_stack_alloc_entries,
-    build_wrapper_candidate,
+    build_wrapper_candidate_from_ops,
 )
+from ghidra_decomp.alloc_map.tracing import _follow_output
 from ghidra_decomp.artifacts import SCHEMA_VERSION
 from ghidra_decomp.decompiler.constants import (
     STATUS_FAILED,
@@ -22,6 +23,8 @@ from ghidra_decomp.decompiler.constants import (
     STATUS_SUCCESS,
 )
 from ghidra_decomp.pcode import (
+    CALL_OPS,
+    VarnodeNamer,
     _resolve_indirect_calls,
     serialize_high_function_with_context,
 )
@@ -264,16 +267,16 @@ def _serialize_pcode(
         except Exception:
             logger.warning("alloc-map failed for %s", func.getName(), exc_info=True)
             alloc_entries = None
-        if alloc_entries:
-            try:
-                wrapper_candidate = build_wrapper_candidate(
-                    alloc_entries, ops_raw, allocators or {}
-                )
-            except Exception:
-                logger.warning(
-                    "wrapper detection failed for %s", func.getName(), exc_info=True
-                )
-                wrapper_candidate = None
+        try:
+            wrapper_candidate = build_wrapper_candidate_from_ops(ops_raw, program)
+        except Exception:
+            logger.warning(
+                "wrapper detection failed for %s", func.getName(), exc_info=True
+            )
+            wrapper_candidate = None
+
+    if alloc_map and namer is not None and ops_raw is not None and payload is not None:
+        _enrich_calls_with_stores(payload, ops_raw, namer, program)
 
     if alloc_map:
         try:
@@ -284,6 +287,44 @@ def _serialize_pcode(
             )
 
     return payload, alloc_entries, wrapper_candidate, stack_entries
+
+
+def _enrich_calls_with_stores(
+    payload: dict,
+    ops_raw: list,
+    namer: VarnodeNamer,
+    program: Any,
+) -> None:
+    """Attach store/forward/return data to each serialized call record."""
+    function_manager = getattr(program, "getFunctionManager", None)
+    fm = function_manager() if function_manager is not None else None
+    calls = payload.get("calls", [])
+    if not calls:
+        return
+    op_by_seq: dict[int, Any] = {}
+    for seq, op in enumerate(ops_raw):
+        mnemonic = str(op.getMnemonic())
+        if mnemonic in CALL_OPS:
+            op_by_seq[seq] = op
+    for call_record in calls:
+        seq = call_record.get("seq")
+        if seq is None:
+            continue
+        op = op_by_seq.get(seq)
+        if op is None:
+            continue
+        output_vn = op.getOutput()
+        if output_vn is None:
+            continue
+        try:
+            stores, passed_to, returned = _follow_output(
+                output_vn, ops_raw, namer, program, fm, seq
+            )
+            call_record["_stores"] = stores
+            call_record["_passed_to"] = passed_to
+            call_record["_returned"] = returned
+        except Exception:
+            logger.debug("store tracing failed for call at seq %d", seq, exc_info=True)
 
 
 def _high_function_locals(result) -> list[dict]:

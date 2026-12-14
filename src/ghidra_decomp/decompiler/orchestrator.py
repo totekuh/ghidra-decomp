@@ -131,6 +131,7 @@ def _export_all(
         all_alloc_entries,
         wrapper_candidates,
         all_stack_entries,
+        all_pcode_calls,
         strings,
         symbols,
     ) = write_function_artifacts(
@@ -153,6 +154,7 @@ def _export_all(
         all_alloc_entries,
         wrapper_candidates,
         all_stack_entries=all_stack_entries,
+        all_pcode_calls=all_pcode_calls,
         combined=combined,
         pcode=pcode,
         alloc_map=alloc_map,

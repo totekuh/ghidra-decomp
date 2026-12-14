@@ -9,8 +9,8 @@ import click
 
 from ghidra_decomp import __version__
 from ghidra_decomp.alloc_map import (
+    build_wrapper_entries,
     detect_wrappers_from_candidates,
-    resolve_wrappers,
     serialize_alloc_map,
 )
 from ghidra_decomp.artifacts import (
@@ -91,6 +91,7 @@ def write_indexes_and_manifest(
     total: int,
     allocators: dict | None,
     all_stack_entries: list[dict] | None = None,
+    all_pcode_calls: dict[str, list[dict]] | None = None,
     strings: list[dict] | None = None,
     symbols: list[dict] | None = None,
 ) -> None:
@@ -193,7 +194,10 @@ def write_indexes_and_manifest(
         wrapper_db = detect_wrappers_from_candidates(
             wrapper_candidates, allocators or {}
         )
-        resolve_wrappers(all_alloc_entries, wrapper_db, allocators or {})
+        wrapper_entries = build_wrapper_entries(
+            all_pcode_calls or {}, wrapper_db, allocators or {}
+        )
+        all_alloc_entries.extend(wrapper_entries)
         alloc_map_data = serialize_alloc_map(
             all_alloc_entries, stack_entries=all_stack_entries or None
         )

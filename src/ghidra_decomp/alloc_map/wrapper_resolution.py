@@ -5,63 +5,71 @@ from __future__ import annotations
 from typing import Any
 
 
-def resolve_wrappers(
-    entries: list[dict[str, Any]],
+def build_wrapper_entries(
+    all_pcode_calls: dict[str, list[dict[str, Any]]],
     wrapper_db: dict[str, dict[str, Any]],
     allocators: dict[str, dict[str, Any] | None],
 ) -> list[dict[str, Any]]:
-    """Post-pass: resolve heuristic-matched entries through detected wrappers.
+    """Build alloc-map entries for calls to detected wrapper functions.
 
-    Modifies entries in place and returns them.  Strips transient ``_call_args``.
+    Iterates serialized pcode calls per function.  For each call whose callee
+    is in *wrapper_db* (but not directly in *allocators*), walks the wrapper
+    chain to resolve size, and produces a new alloc-map entry.
     """
-    for entry in entries:
-        call_args = entry.pop("_call_args", None)
-        if entry.get("unwrapped_via") is not None:
-            continue
-        if entry["callee"] is None:
-            continue
-        if entry["callee"] in allocators:
-            continue
-        if call_args is None:
-            continue
+    entries: list[dict[str, Any]] = []
+    for func_addr, calls in all_pcode_calls.items():
+        for call in calls:
+            callee = call.get("callee")
+            if callee is None or callee in allocators or callee not in wrapper_db:
+                continue
 
-        chain: list[str] = []
-        current_callee = entry["callee"]
-        current_args = call_args
-        resolved = False
+            call_args = call.get("args", [])
+            chain: list[str] = []
+            current_callee = callee
+            current_args = call_args
 
-        seen_callees: set[str] = set()
-        while current_callee not in seen_callees:
-            seen_callees.add(current_callee)
-            info = wrapper_db.get(current_callee)
-            if info is None:
-                break
-            chain.append(current_callee)
-            wrapper_spec = info["size_spec"]
-            inner_chain = info["chain"]
-
-            size_info = _resolve_call_args(current_args, wrapper_spec)
-            if size_info is not None and inner_chain:
-                final_allocator = inner_chain[-1]
-                if final_allocator in allocators:
-                    entry["size"] = size_info["size"]
-                    entry["size_expr"] = size_info["size_expr"]
-                    entry["size_vn"] = size_info["size_vn"]
-                    entry["unwrapped_via"] = " -> ".join(chain + inner_chain)
-                    resolved = True
+            seen_callees: set[str] = set()
+            while current_callee not in seen_callees:
+                seen_callees.add(current_callee)
+                info = wrapper_db.get(current_callee)
+                if info is None:
                     break
-                next_callee = inner_chain[0]
-                if next_callee in wrapper_db:
-                    next_args = _build_forwarded_args(current_args, wrapper_spec)
-                    if next_args is None:
-                        break
-                    current_callee = next_callee
-                    current_args = next_args
-                    continue
-            break
+                chain.append(current_callee)
+                wrapper_spec = info["size_spec"]
+                inner_chain = info["chain"]
 
-        if not resolved:
-            entry.setdefault("unwrapped_via", None)
+                size_info = _resolve_call_args(current_args, wrapper_spec)
+                if size_info is not None and inner_chain:
+                    final_allocator = inner_chain[-1]
+                    if final_allocator in allocators:
+                        entries.append(
+                            {
+                                "function": call.get("_function_name"),
+                                "function_addr": func_addr,
+                                "callee": callee,
+                                "callee_addr": call.get("callee_addr"),
+                                "call_seq": call.get("seq", -1),
+                                **size_info,
+                                "struct_type": None,
+                                "unwrapped_via": " -> ".join(chain + inner_chain),
+                                "stores": call.get("_stores", []),
+                                "returns": {
+                                    "output_vn": None,
+                                    "passed_to": call.get("_passed_to", []),
+                                    "returned": call.get("_returned", False),
+                                },
+                            }
+                        )
+                        break
+                    next_callee = inner_chain[0]
+                    if next_callee in wrapper_db:
+                        next_args = _build_forwarded_args(current_args, wrapper_spec)
+                        if next_args is None:
+                            break
+                        current_callee = next_callee
+                        current_args = next_args
+                        continue
+                break
 
     return entries
 

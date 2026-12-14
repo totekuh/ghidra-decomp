@@ -7,8 +7,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-from ..pcode import op_inputs, space_name
-from .tracing import _varnode_key
+from ..pcode import CALL_OPS, op_inputs, space_name
+from .tracing import _resolve_callee, _varnode_key
 
 _PASSTHROUGH_OPS = frozenset(
     {"COPY", "CAST", "INT_ZEXT", "INT_SEXT", "SUBPIECE", "MULTIEQUAL"}
@@ -156,45 +156,143 @@ def _find_alloc_call_op(ops_raw: list, call_seq: int) -> Any:
 _MAX_WRAPPER_CALLS = 4
 
 
-def build_wrapper_candidate(
-    entries: list[dict[str, Any]],
-    ops_raw: list,
-    allocators: dict[str, dict[str, Any] | None],
-) -> dict[str, Any] | None:
-    """Extract lightweight wrapper candidate data from a function's alloc entries.
+def _output_is_stored(output_vn, ops_raw: list, call_seq: int) -> bool:
+    """Check if a CALL output reaches a STORE op (not just forwarded/returned)."""
+    if output_vn is None:
+        return False
+    try:
+        out_key = _varnode_key(output_vn)
+    except Exception:  # noqa: BLE001
+        return False
+    traced: set[tuple] = {out_key}
+    changed = True
+    while changed:
+        changed = False
+        for op in ops_raw:
+            try:
+                seq = op.getSeqnum().getTime()
+            except Exception:  # noqa: BLE001, S112
+                continue
+            if seq <= call_seq:
+                continue
+            mnemonic = str(op.getMnemonic())
+            inputs = op_inputs(op)
+            matched = False
+            for inp in inputs:
+                if inp is None or inp.isConstant():
+                    continue
+                try:
+                    if _varnode_key(inp) in traced:
+                        matched = True
+                        break
+                except Exception:  # noqa: BLE001, S112
+                    continue
+            if not matched:
+                continue
+            if mnemonic == "STORE":
+                return True
+            if mnemonic in _PASSTHROUGH_OPS:
+                out = op.getOutput()
+                if out is not None:
+                    try:
+                        new_key = _varnode_key(out)
+                        if new_key not in traced:
+                            traced.add(new_key)
+                            changed = True
+                    except Exception:
+                        logger.debug("varnode key failed in store check", exc_info=True)
+    return False
 
-    Returns a candidate dict if the function might be a wrapper: every alloc
-    call site is store-free and returns its result, and there are at most
-    _MAX_WRAPPER_CALLS of them.  Multi-path wrappers (branch around two
-    wrappers, e.g. ``if (f) return safe_malloc(n); return whine_malloc(n);``)
-    produce one call record per site; detect_wrappers_from_candidates accepts
-    them only when every site derives the same size spec.  The candidate
-    carries all data needed for iterative detection without live Ghidra
-    objects.
+
+def _output_is_returned(output_vn, ops_raw: list, call_seq: int) -> bool:
+    """Check if a CALL output reaches a RETURN op or a return register."""
+    if output_vn is None:
+        return False
+    try:
+        out_key = _varnode_key(output_vn)
+    except Exception:  # noqa: BLE001
+        return False
+    traced: set[tuple] = {out_key}
+    changed = True
+    while changed:
+        changed = False
+        for op in ops_raw:
+            try:
+                seq = op.getSeqnum().getTime()
+            except Exception:  # noqa: BLE001, S112
+                continue
+            if seq <= call_seq:
+                continue
+            mnemonic = str(op.getMnemonic())
+            inputs = op_inputs(op)
+            matched = False
+            for inp in inputs:
+                if inp is None or inp.isConstant():
+                    continue
+                try:
+                    if _varnode_key(inp) in traced:
+                        matched = True
+                        break
+                except Exception:  # noqa: BLE001, S112
+                    continue
+            if not matched:
+                continue
+            if mnemonic == "RETURN":
+                return True
+            if mnemonic in _PASSTHROUGH_OPS:
+                out = op.getOutput()
+                if out is not None:
+                    if space_name(out) == "register":
+                        return True
+                    try:
+                        new_key = _varnode_key(out)
+                        if new_key not in traced:
+                            traced.add(new_key)
+                            changed = True
+                    except Exception:
+                        logger.debug(
+                            "varnode key failed in return check", exc_info=True
+                        )
+    return False
+
+
+def build_wrapper_candidate_from_ops(
+    ops_raw: list,
+    program,
+) -> dict[str, Any] | None:
+    """Detect if a function is a wrapper by scanning all CALL ops in its pcode.
+
+    Returns a candidate dict if the function looks like a wrapper: 1-4 CALL
+    sites, each returning its result without storing it, and parameters
+    forwarded to callees.  Works on any callee — not gated on the allocator
+    catalog — so wrapper-of-wrapper chains are detected naturally.
     """
-    if not 1 <= len(entries) <= _MAX_WRAPPER_CALLS:
-        return None
+    function_manager = getattr(program, "getFunctionManager", None)
+    fm = function_manager() if function_manager is not None else None
+
+    call_ops: list[tuple[int, Any, str | None, str | None]] = []
+    for seq, op in enumerate(ops_raw):
+        mnemonic = str(op.getMnemonic())
+        if mnemonic not in CALL_OPS:
+            continue
+        callee_name, callee_addr = _resolve_callee(op, program, fm)
+        if callee_name is None:
+            continue
+        call_ops.append((seq, op, callee_name, callee_addr))
 
     params = _collect_param_varnodes(ops_raw)
     if not params:
         return None
 
     calls: list[dict[str, Any]] = []
-    for entry in entries:
-        if entry["stores"]:
-            return None
-        callee = entry["callee"]
-        if callee is None:
-            return None
-        if not entry["returns"]["returned"] and not _alloc_reaches_return_register(
-            entry, ops_raw
-        ):
-            return None
+    for seq, op, callee_name, _callee_addr in call_ops:
+        output_vn = op.getOutput()
+        if not _output_is_returned(output_vn, ops_raw, seq):
+            continue
+        if _output_is_stored(output_vn, ops_raw, seq):
+            continue
 
-        call_op = _find_alloc_call_op(ops_raw, entry["call_seq"])
-        if call_op is None:
-            return None
-        call_inputs = op_inputs(call_op)
+        call_inputs = op_inputs(op)
         args = call_inputs[1:]
 
         param_mapping: dict[int, int] = {}
@@ -210,15 +308,17 @@ def build_wrapper_candidate(
 
         calls.append(
             {
-                "callee": callee,
+                "callee": callee_name,
                 "param_mapping": param_mapping,
                 "const_args": const_args,
                 "num_args": len(args),
             }
         )
 
+    if not 1 <= len(calls) <= _MAX_WRAPPER_CALLS:
+        return None
+
     return {
-        # Flat view of the first call keeps single-site candidates unchanged.
         **calls[0],
         "calls": calls,
     }

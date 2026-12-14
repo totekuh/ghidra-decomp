@@ -229,13 +229,13 @@ With `--alloc-map`, the export produces `alloc_map.json` recording every allocat
 call site in the binary — where the result pointer is stored, how it flows forward,
 and the resolved size. The flag implies `--pcode`.
 
-The map knows ~140 built-in allocators across 20 categories (libc, Linux kernel,
+The map knows ~160 built-in allocators across 20 categories (libc, Linux kernel,
 MediaTek/Ralink, Qualcomm, Broadcom, Intel WiFi, Realtek, FreeRTOS, Zephyr,
 ESP-IDF, LiteOS, ThreadX, VxWorks, NuttX, glib, jemalloc, tcmalloc, Windows
-user/kernel, Apple/XNU, C++ mangled, Rust, glibc internals, OpenSSL, SQLite),
-plus a fallback heuristic for functions whose name contains "alloc". Extend the
-list with `--alloc-map-config` pointing to a JSON file that maps function names
-to size-argument specs.
+user/kernel, Apple/XNU, C++ mangled, Rust, glibc internals, OpenSSL, SQLite).
+Only catalog-matched functions produce entries — no heuristic guessing. Extend
+the list with `--alloc-map-config` pointing to a JSON file that maps function
+names to size-argument specs.
 
 ```json
 {
@@ -267,8 +267,9 @@ to size-argument specs.
 }
 ```
 
-- **`size_expr`** — `"const"` (literal), `"variable"` (runtime), `"product"`
-  (two-arg product, e.g. calloc), or `"unknown"` (implicit/unresolvable).
+- **`size_expr`** — `"const"` (literal), `"variable"` (runtime), or `"product"`
+  (two-arg product, e.g. calloc). Catalog entries with `null` size spec (e.g.
+  `strdup`, `kmem_cache_alloc`) produce `"unknown"`.
 - **`size_vn`** — when `size_expr` is `"variable"`, the varnode id in this
   function's pcode that holds the size, for backward slicing.
 - **`struct_type`** — when the allocator's return value is cast to or stored into a
@@ -307,16 +308,18 @@ for overflow analysis, separate from heap entries so existing consumers are unaf
 
 ### Allocator wrapper unwrapping
 
-When a call targets a function that is not in the known allocator list but is a
-simple wrapper — it calls exactly one known allocator, returns the result, and passes
-a parameter as the size without arithmetic — the alloc map resolves the size through
-the wrapper chain. `unwrapped_via` documents the chain
+Wrapper detection scans every function's pcode for the wrapper pattern: 1-4 CALL
+sites where every output is returned (not stored) and parameters are forwarded to
+callees. This works on any callee — not gated on the allocator catalog — so
+wrapper-of-wrapper chains are detected naturally. When a caller invokes a detected
+wrapper, the alloc map resolves the size through the wrapper chain using serialized
+pcode call arguments. `unwrapped_via` documents the chain
 (`"safe_malloc -> calloc"`, `"opt_malloc -> safe_malloc -> calloc"`); it is `null`
 for direct allocator calls.
 
-Multi-path wrappers are supported: a function with up to 4 allocator call sites
-qualifies when every site is store-free, returns its result, and derives the same
-size spec. Unwrap depth is uncapped with cycle protection.
+Multi-path wrappers are supported: a function with up to 4 call sites qualifies
+when every site is store-free, returns its result, and derives the same size spec.
+Unwrap depth is uncapped with cycle protection.
 
 ## Struct map (`--struct-map`)
 

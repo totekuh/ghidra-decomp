@@ -51,6 +51,7 @@ def write_function_artifacts(
     list[dict],
     dict[str, dict],
     list[dict],
+    dict[str, list[dict]],
     list[dict],
     list[dict],
 ]:
@@ -73,6 +74,7 @@ def write_function_artifacts(
     record_by_address: dict[str, dict] = {}
     all_alloc_entries: list[dict] = []
     all_stack_entries: list[dict] = []
+    all_pcode_calls: dict[str, list[dict]] = {}
     wrapper_candidates: dict[str, dict] = {}
 
     for func in functions:
@@ -137,6 +139,12 @@ def write_function_artifacts(
                 all_stack_entries.extend(stack_entries)
             if w_info is not None:
                 wrapper_candidates[name] = w_info
+            if pcode_payload is not None:
+                pcode_calls = pcode_payload.get("calls", [])
+                if pcode_calls:
+                    for pc in pcode_calls:
+                        pc["_function_name"] = name
+                    all_pcode_calls[addr] = pcode_calls
             notes = _decompiler_notes(c_code)
             polished = False
             if status == STATUS_SUCCESS and polish:
@@ -245,6 +253,7 @@ def write_function_artifacts(
         all_alloc_entries,
         wrapper_candidates,
         all_stack_entries,
+        all_pcode_calls,
         strings,
         symbols,
     )

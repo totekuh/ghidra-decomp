@@ -16,19 +16,19 @@ and only calls methods on them, so unit tests can drive it with fakes.
 from .builder import build_alloc_entries, build_stack_alloc_entries, serialize_alloc_map
 from .catalog import ALLOC_MAP_SCHEMA_VERSION, DEFAULT_ALLOCATORS, load_allocators
 from .wrapper_resolution import (
+    build_wrapper_entries,
     detect_wrappers_from_candidates,
-    resolve_wrappers,
 )
-from .wrappers import build_wrapper_candidate
+from .wrappers import build_wrapper_candidate_from_ops
 
 __all__ = [
     "ALLOC_MAP_SCHEMA_VERSION",
     "DEFAULT_ALLOCATORS",
     "build_alloc_entries",
     "build_stack_alloc_entries",
-    "build_wrapper_candidate",
+    "build_wrapper_candidate_from_ops",
+    "build_wrapper_entries",
     "detect_wrappers_from_candidates",
     "load_allocators",
-    "resolve_wrappers",
     "serialize_alloc_map",
 ]

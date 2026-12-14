@@ -356,20 +356,6 @@ def _follow_output(
     return stores, passed_to, returned
 
 
-def _serialize_call_args(
-    call_inputs: list, namer: VarnodeNamer
-) -> list[dict[str, Any]]:
-    """Serialize CALL arguments (inputs[1:]) for the wrapper post-pass."""
-    args = call_inputs[1:]
-    result: list[dict[str, Any]] = []
-    for arg in args:
-        if arg.isConstant():
-            result.append({"const": int(arg.getOffset())})
-        else:
-            result.append({"vn": namer.id_for(arg)})
-    return result
-
-
 def _extract_struct_type(output_vn) -> str | None:
     """Extract struct type name when an allocation output is typed as pointer-to-struct."""
     try:

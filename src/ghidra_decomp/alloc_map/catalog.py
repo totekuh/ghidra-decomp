@@ -67,6 +67,7 @@ DEFAULT_ALLOCATORS: dict[str, dict[str, Any] | None] = {
     "__napi_alloc_skb": {"index": 1},
     "netdev_alloc_frag": {"index": 0},
     "napi_alloc_frag": {"index": 0},
+    "alloc_etherdev_mqs": {"index": 0},
     "sock_kmalloc": {"index": 1},
     "sock_wmalloc": {"index": 1},
     "sock_alloc_send_skb": {"index": 1},

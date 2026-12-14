@@ -244,12 +244,44 @@ def fake_func(
     )
 
 
+class FakeData:
+    """A defined data item at an address in the listing."""
+
+    def __init__(self, value):
+        self._value = value
+
+    def getValue(self):
+        return self._value
+
+
+class FakeListing:
+    """Program listing that maps address offsets to FakeData."""
+
+    def __init__(self, data_map=None):
+        self._data = data_map or {}
+
+    def getDataAt(self, addr):
+        try:
+            offset = int(addr.toString(), 16)
+        except ValueError:
+            return None
+        return self._data.get(offset)
+
+
+class FakeAddressSpace:
+    """Default address space that creates _FakeAddress from offsets."""
+
+    def getAddress(self, offset):
+        return _FakeAddress(f"{offset:08x}")
+
+
 def fake_program(
     functions=None,
     memory=None,
     arch="MIPS:LE:32:default",
     registers=None,
     userop_names=None,
+    listing=None,
 ):
     functions = functions or {}
     registers = registers or {}
@@ -257,6 +289,8 @@ def fake_program(
     def get_register(varnode):
         name = registers.get(id(varnode))
         return SimpleNamespace(getName=lambda: name) if name is not None else None
+
+    default_space = FakeAddressSpace()
 
     attrs: dict = {
         "getLanguageID": lambda: SimpleNamespace(toString=lambda: arch),
@@ -266,6 +300,11 @@ def fake_program(
         ),
         "getMemory": lambda: memory,
         "getRegister": get_register,
+        "getListing": lambda: listing if listing is not None else FakeListing(),
+        "getAddressFactory": lambda: SimpleNamespace(
+            getDefaultAddressSpace=lambda: default_space,
+            getAddress=lambda val: _FakeAddress(val),
+        ),
     }
     if userop_names is not None:
 
@@ -585,9 +624,13 @@ def test_resolve_indirect_calls_multiple_targets():
     assert names == {"op_add", "op_sub"}
 
 
-def _table_scan_program(functions, table_data, big_endian=False):
+def _table_scan_program(
+    functions, table_data, big_endian=False, pointer_size=8, execute=False
+):
     """Build a program with memory and address factory for table scan tests."""
-    memory = FakeMemory(table_data, writable=False, big_endian=big_endian)
+    memory = FakeMemory(
+        table_data, writable=False, big_endian=big_endian, execute=execute
+    )
 
     def get_address(value):
         addr = _FakeAddress(value)
@@ -603,6 +646,7 @@ def _table_scan_program(functions, table_data, big_endian=False):
         getMemory=lambda: memory,
         getRegister=lambda varnode: None,
         getAddressFactory=lambda: SimpleNamespace(getAddress=get_address),
+        getDefaultPointerSize=lambda: pointer_size,
     )
 
 
@@ -883,6 +927,146 @@ def test_table_scan_resets_gap_on_valid():
     assert names == {"op_add", "op_sub", "op_mul"}
 
 
+def test_table_scan_32bit_stride():
+    """32-bit program uses stride 4, not 8."""
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    func_a = SimpleNamespace(
+        getName=lambda: "handler_a",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401000"),
+    )
+    func_b = SimpleNamespace(
+        getName=lambda: "handler_b",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401010"),
+    )
+    table_data = {
+        "402000": (0x00401000, 4),
+        "402004": (0x00401010, 4),
+        "402008": (0, 4),
+    }
+    prog = _table_scan_program(
+        functions={
+            "00401000": func_a,
+            "401000": func_a,
+            "00401010": func_b,
+            "401010": func_b,
+        },
+        table_data=table_data,
+        pointer_size=4,
+    )
+    ops = _build_table_callind(0x402000, stride=4)
+
+    edges = _resolve_indirect_calls(ops, prog)
+
+    assert len(edges) == 2
+    names = {e["target_name"] for e in edges}
+    assert names == {"handler_a", "handler_b"}
+
+
+def test_ptradd_non_constant_stride_uses_pointer_size():
+    """When PTRADD stride varnode is not constant, use program pointer size."""
+    from ghidra_decomp.pcode.analysis import _extract_table_base
+
+    base_vn = const(0x402000, 4)
+    index_vn = FakeVarnode(0x100, space="register")
+    stride_vn = FakeVarnode(0x200, space="register")  # non-constant
+    ptradd_out = FakeVarnode(0, space="unique")
+    FakeOp("PTRADD", ptradd_out, [base_vn, index_vn, stride_vn])
+
+    load_out = FakeVarnode(0, size=4, space="unique")
+    load = FakeOp("LOAD", load_out, [const(433, 4), ptradd_out])
+
+    prog_32 = SimpleNamespace(getDefaultPointerSize=lambda: 4)
+    result = _extract_table_base(load, prog_32)
+    assert result is not None
+    base, stride = result
+    assert base == 0x402000
+    assert stride == 4
+
+    prog_64 = SimpleNamespace(getDefaultPointerSize=lambda: 8)
+    result = _extract_table_base(load, prog_64)
+    assert result is not None
+    _, stride = result
+    assert stride == 8
+
+
+def test_scan_table_entries_rejects_invalid_stride():
+    """Invalid stride returns empty list instead of silently clamping."""
+    from ghidra_decomp.pcode.analysis import _scan_table_entries
+
+    memory = FakeMemory({"402000": (0x401000, 8)}, writable=False)
+
+    def get_address(value):
+        addr = _FakeAddress(value)
+        addr.getAddressSpace = lambda: SimpleNamespace(getName=lambda: "ram")
+        return addr
+
+    fm = SimpleNamespace(
+        getFunctionAt=lambda addr: None,
+    )
+    addr_factory = SimpleNamespace(getAddress=get_address)
+
+    assert _scan_table_entries(memory, fm, 0x402000, 0, addr_factory) == []
+    assert _scan_table_entries(memory, fm, 0x402000, -1, addr_factory) == []
+    assert _scan_table_entries(memory, fm, 0x402000, 16, addr_factory) == []
+
+
+def test_extract_table_base_int_add_validates_section():
+    """INT_ADD constant must be in a readable, non-execute-only section."""
+    from ghidra_decomp.pcode.analysis import _extract_table_base
+
+    addr_vn = FakeVarnode(0, space="unique")
+    sub_a = const(0x402000, 8)
+    sub_b = FakeVarnode(0x100, space="register")
+    FakeOp("INT_ADD", addr_vn, [sub_a, sub_b])
+
+    load_out = FakeVarnode(0, size=8, space="unique")
+    load = FakeOp("LOAD", load_out, [const(433, 4), addr_vn])
+
+    def get_address(value):
+        addr = _FakeAddress(value)
+        addr.getAddressSpace = lambda: SimpleNamespace(getName=lambda: "ram")
+        return addr
+
+    data_mem = FakeMemory({"402000": (0x401000, 8)}, writable=False, execute=False)
+    prog_data = SimpleNamespace(
+        getDefaultPointerSize=lambda: 8,
+        getMemory=lambda: data_mem,
+        getAddressFactory=lambda: SimpleNamespace(getAddress=get_address),
+    )
+    result = _extract_table_base(load, prog_data)
+    assert result is not None
+    assert result[0] == 0x402000
+
+    exec_mem = FakeMemory(
+        {"402000": (0x401000, 8)}, writable=False, execute=True, readable=False
+    )
+    prog_exec = SimpleNamespace(
+        getDefaultPointerSize=lambda: 8,
+        getMemory=lambda: exec_mem,
+        getAddressFactory=lambda: SimpleNamespace(getAddress=get_address),
+    )
+    result = _extract_table_base(load, prog_exec)
+    assert result is None
+
+
+def test_extract_table_base_int_mult_rejected():
+    """INT_MULT no longer matches as a table base pattern."""
+    from ghidra_decomp.pcode.analysis import _extract_table_base
+
+    addr_vn = FakeVarnode(0, space="unique")
+    sub_a = const(0x402000, 8)
+    sub_b = FakeVarnode(0x100, space="register")
+    FakeOp("INT_MULT", addr_vn, [sub_a, sub_b])
+
+    load_out = FakeVarnode(0, size=8, space="unique")
+    load = FakeOp("LOAD", load_out, [const(433, 4), addr_vn])
+
+    prog = SimpleNamespace(getDefaultPointerSize=lambda: 8)
+    result = _extract_table_base(load, prog)
+    assert result is None
+
+
 def test_blocks_expose_cfg_and_detect_back_edges():
     op0 = FakeOp(
         "INT_ADD", FakeVarnode(0x300), [FakeVarnode(0x100), const(1)], addr="0001"
@@ -969,10 +1153,14 @@ class _FakeAddress:
 
 
 class FakeMemory:
-    def __init__(self, values, writable, big_endian=False):
+    def __init__(
+        self, values, writable, big_endian=False, execute=False, readable=True
+    ):
         self._values = values  # addr string -> (int value, size)
         self._writable = writable
         self._big_endian = big_endian
+        self._execute = execute
+        self._readable = readable
         self._flat: dict[int, int] = {}
         for addr_str, (value, sz) in values.items():
             base = int(addr_str, 16)
@@ -982,9 +1170,24 @@ class FakeMemory:
 
     def getBlock(self, addr):
         name = addr.toString()
-        if name not in self._values:
+        base = None
+        try:
+            addr_int = int(name, 16)
+            for key in self._values:
+                key_int = int(key, 16)
+                _, sz = self._values[key]
+                if key_int <= addr_int < key_int + sz:
+                    base = key
+                    break
+        except ValueError:
+            pass
+        if base is None and name not in self._values:
             return None
-        return SimpleNamespace(isWrite=lambda: self._writable)
+        return SimpleNamespace(
+            isWrite=lambda: self._writable,
+            isExecute=lambda: self._execute,
+            isRead=lambda: self._readable,
+        )
 
     def getByte(self, addr):
         return self._flat.get(int(addr.toString(), 16), 0)
@@ -1583,3 +1786,143 @@ def test_normal_store_not_annotated():
     assert "callother_resolved" not in payload["ops"][0]
     assert payload["ops"][1]["op"] == "STORE"
     assert payload["ops"][1]["callother_resolved"] is True
+
+
+# ── string_value resolution on CALL args ─────────────────────────────
+
+
+def test_call_arg_string_value_from_constant():
+    """Constant arg pointing to a defined string gets string_value."""
+    target = FakeVarnode(0x128104, space="ram", addr="00128104")
+    fmt_arg = const(0x120000, size=4)
+    call = FakeOp("CALL", None, [target, FakeVarnode(0x300), fmt_arg])
+    listing = FakeListing({0x120000: FakeData("bpalogin user %s password %s")})
+    program = fake_program(
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "snprintf", hasNoReturn=lambda: False
+            )
+        },
+        listing=listing,
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([call]), fake_func(), program, schema_version=SCHEMA
+    )
+
+    entry = payload["calls"][0]
+    assert entry["callee"] == "snprintf"
+    assert entry["args"][1].get("string_value") == "bpalogin user %s password %s"
+    assert "string_value" not in entry["args"][0]
+
+
+def test_call_arg_string_value_through_copy_chain():
+    """String resolved through COPY -> CAST transparent op chain."""
+    target = FakeVarnode(0x128104, space="ram", addr="00128104")
+    inner = FakeVarnode(0x500, space="unique")
+    FakeOp("COPY", inner, [const(0x120000, size=4)])
+    outer = FakeVarnode(0x600, space="unique")
+    FakeOp("CAST", outer, [inner])
+
+    call = FakeOp("CALL", None, [target, outer])
+    listing = FakeListing({0x120000: FakeData("cmd %s")})
+    program = fake_program(
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "system", hasNoReturn=lambda: False
+            )
+        },
+        listing=listing,
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([call]), fake_func(), program, schema_version=SCHEMA
+    )
+
+    entry = payload["calls"][0]
+    assert entry["args"][0].get("string_value") == "cmd %s"
+
+
+def test_call_arg_no_string_value_when_not_a_string():
+    """Constant pointing to non-string data has no string_value."""
+    target = FakeVarnode(0x128104, space="ram", addr="00128104")
+    call = FakeOp("CALL", None, [target, const(0x130000, size=4)])
+    listing = FakeListing({0x130000: FakeData(42)})
+    program = fake_program(
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "foo", hasNoReturn=lambda: False
+            )
+        },
+        listing=listing,
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([call]), fake_func(), program, schema_version=SCHEMA
+    )
+
+    assert "string_value" not in payload["calls"][0]["args"][0]
+
+
+def test_call_arg_no_string_value_for_register_arg():
+    """Register varnode with no def chain has no string_value."""
+    target = FakeVarnode(0x128104, space="ram", addr="00128104")
+    reg_arg = FakeVarnode(0x300, space="register")
+    call = FakeOp("CALL", None, [target, reg_arg])
+    program = fake_program(
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "printf", hasNoReturn=lambda: False
+            )
+        },
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([call]), fake_func(), program, schema_version=SCHEMA
+    )
+
+    assert "string_value" not in payload["calls"][0]["args"][0]
+
+
+def test_call_arg_string_value_bytes_decoded():
+    """Byte array value gets decoded as UTF-8."""
+    target = FakeVarnode(0x128104, space="ram", addr="00128104")
+    call = FakeOp("CALL", None, [target, const(0x120000, size=4)])
+    listing = FakeListing({0x120000: FakeData(b"hello\x00")})
+    program = fake_program(
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "puts", hasNoReturn=lambda: False
+            )
+        },
+        listing=listing,
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([call]), fake_func(), program, schema_version=SCHEMA
+    )
+
+    assert payload["calls"][0]["args"][0].get("string_value") == "hello\x00"
+
+
+def test_call_arg_string_value_no_listing_no_crash():
+    """Program without getListing does not crash."""
+    target = FakeVarnode(0x128104, space="ram", addr="00128104")
+    call = FakeOp("CALL", None, [target, const(0x120000, size=4)])
+    program = SimpleNamespace(
+        getLanguageID=lambda: SimpleNamespace(toString=lambda: "MIPS:LE:32:default"),
+        getFunctionManager=lambda: SimpleNamespace(
+            getFunctionAt=lambda addr: SimpleNamespace(
+                getName=lambda: "test", hasNoReturn=lambda: False
+            ),
+            getFunctionContaining=lambda addr: None,
+        ),
+        getMemory=lambda: None,
+        getRegister=lambda vn: None,
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([call]), fake_func(), program, schema_version=SCHEMA
+    )
+
+    assert "string_value" not in payload["calls"][0]["args"][0]

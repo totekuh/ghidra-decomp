@@ -423,10 +423,11 @@ and indexes are durable.
 ## Timeout and failure
 
 Each function receives at most the configured `--timeout`, never multiplied by worker
-count or retries. A function that the decompiler declines is recorded as `fallback`; a
-timeout or exception is recorded as `failed`, which `--resume` retries on a later run.
-Either way the C artifact contains the error and the normal assembly artifact remains
-available for analysis.
+count or retries. A function whose decompilation completes but produces no C output is
+recorded as `fallback`; a timeout, exception, low-level error, or zero-instruction
+function is recorded as `failed`, which `--resume` retries on a later run. Either way
+the C artifact contains the error and the normal assembly artifact remains available
+for analysis.
 
 `successful`, `fallback`, and `failed` partition the discovered functions. `skipped`
 counts the reused subset and overlaps them: it answers how much work a run avoided,

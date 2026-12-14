@@ -117,10 +117,10 @@ def test_mark_entry_rejects_address_outside_memory_before_transaction():
     )
 
     with pytest.raises(click.ClickException, match="not in program memory"):
-        _mark_entry(program, object(), "0x1000")
+        _mark_entry(program, "0x1000")
 
 
-def test_mark_entry_rolls_back_when_disassembly_produces_no_instruction():
+def test_mark_entry_rolls_back_when_disassembly_produces_no_instruction(monkeypatch):
     address = Address("1000")
     transactions = []
     space = SimpleNamespace(getSize=lambda: 32, getAddress=lambda value: address)
@@ -133,10 +133,12 @@ def test_mark_entry_rolls_back_when_disassembly_produces_no_instruction():
             (transaction, commit)
         ),
     )
-    flat_api = SimpleNamespace(disassemble=lambda candidate: False)
+    fake_flat_api = SimpleNamespace(disassemble=lambda candidate: False)
+    fake_module = SimpleNamespace(FlatProgramAPI=lambda prog: fake_flat_api)
+    monkeypatch.setitem(sys.modules, "ghidra.program.flatapi", fake_module)
 
     with pytest.raises(click.ClickException, match="could not disassemble"):
-        _mark_entry(program, flat_api, "0x1000")
+        _mark_entry(program, "0x1000")
 
     assert transactions == [(7, False)]
 
@@ -1076,9 +1078,6 @@ def test_records_and_their_uses_come_back_sorted(monkeypatch):
 
 def test_run_analysis_verbose_creates_monitored_flat_api(monkeypatch):
     calls = []
-    original_flat_api = SimpleNamespace(
-        analyzeAll=lambda program: calls.append(("original", program))
-    )
     program = SimpleNamespace(
         startTransaction=lambda label: 1,
         endTransaction=lambda tid, success: None,
@@ -1103,27 +1102,35 @@ def test_run_analysis_verbose_creates_monitored_flat_api(monkeypatch):
     monkeypatch.setitem(sys.modules, "ghidra.program.flatapi", flatapi_mod)
     monkeypatch.setitem(sys.modules, "ghidra.util.task", task_mod)
 
-    _run_analysis(program, original_flat_api, verbose=True)
+    _run_analysis(program, verbose=True)
 
     assert len(calls) == 1
     assert calls[0][0] == "monitored"
     assert calls[0][2] is True
 
 
-def test_run_analysis_quiet_uses_original_flat_api(monkeypatch):
+def test_run_analysis_quiet_uses_default_flat_api(monkeypatch):
     calls = []
-    original_flat_api = SimpleNamespace(
-        analyzeAll=lambda program: calls.append(("original", program))
-    )
     program = SimpleNamespace(
         startTransaction=lambda label: 1,
         endTransaction=lambda tid, success: None,
     )
 
-    _run_analysis(program, original_flat_api, verbose=False)
+    class FakeFlatProgramAPI:
+        def __init__(self, prog, monitor=None):
+            pass
+
+        def analyzeAll(self, prog):
+            calls.append(("default", prog))
+
+    flatapi_mod = ModuleType("ghidra.program.flatapi")
+    flatapi_mod.FlatProgramAPI = FakeFlatProgramAPI
+    monkeypatch.setitem(sys.modules, "ghidra.program.flatapi", flatapi_mod)
+
+    _run_analysis(program, verbose=False)
 
     assert len(calls) == 1
-    assert calls[0][0] == "original"
+    assert calls[0][0] == "default"
 
 
 # --- _build_vm_args / _start_pyghidra tests ---
@@ -1297,6 +1304,7 @@ def _address_taken_program(refs_to, *, functions=None, executable_addrs=None):
             getAddress=lambda v: Address(v),
             getDefaultAddressSpace=lambda: SimpleNamespace(getSize=lambda: 64),
         ),
+        getDefaultPointerSize=lambda: 8,
         getListing=lambda: SimpleNamespace(getDataContaining=lambda addr: None),
         getSymbolTable=lambda: SimpleNamespace(getPrimarySymbol=lambda addr: None),
     )
@@ -1503,6 +1511,7 @@ def _three_layer_program(
                 getSize=lambda: pointer_size * 8,
             ),
         ),
+        getDefaultPointerSize=lambda: pointer_size,
         getListing=lambda: SimpleNamespace(getDataContaining=get_data_containing),
         getSymbolTable=lambda: SimpleNamespace(getPrimarySymbol=get_primary_symbol),
     )

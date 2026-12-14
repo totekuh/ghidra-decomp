@@ -293,13 +293,9 @@ def _resolve_address_taken(
     addr_factory = program.getAddressFactory()
     listing = program.getListing()
     symbol_table = program.getSymbolTable()
-    try:
-        pointer_size = addr_factory.getDefaultAddressSpace().getSize() // 8
-    except Exception:
-        logger.debug(
-            "failed to get default address space size, defaulting to 8", exc_info=True
-        )
-        pointer_size = 8
+    from ghidra_decomp.program_info import get_pointer_size
+
+    pointer_size = get_pointer_size(program)
     seen_table_bases: dict[int, list] = {}
 
     for record in records:

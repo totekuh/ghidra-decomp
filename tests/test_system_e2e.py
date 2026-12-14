@@ -84,7 +84,7 @@ def test_function_artifacts_and_sidecars_match(system_decomp):
     for function in functions:
         assert function["body_ranges"]
         assert function["size"] > 0
-        assert function["decompilation"]["status"] in {"success", "fallback"}
+        assert function["decompilation"]["status"] in {"success", "fallback", "failed"}
         assert "parameters" in function["signature"]
         assert "locals" in function["signature"]
         assert set(function["stack_frame"]) == {

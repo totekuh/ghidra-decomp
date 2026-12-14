@@ -293,21 +293,39 @@ def decompile_binary(
             if resume:
                 resume_index = load_resume_index(output, request_fingerprint, filters)
 
-            open_kwargs: dict[str, object] = {
-                "analyze": False,
-                "project_location": str(project_dir),
-                "project_name": PROJECT_NAME,
-            }
-            if language is not None:
-                open_kwargs["language"] = language
-            if compiler is not None:
-                open_kwargs["compiler"] = compiler
+            from ghidra.base.project import GhidraProject as _GhidraProject
+
+            nested_location = project_dir / PROJECT_NAME
+            nested_location.mkdir(exist_ok=True, parents=True)
 
             stack = ExitStack()
             try:
-                flat_api = stack.enter_context(
-                    pyghidra.open_program(str(snapshot), **open_kwargs)
+                ghidra_project = _GhidraProject.createProject(
+                    str(nested_location), PROJECT_NAME, False
                 )
+                stack.callback(ghidra_project.close)
+                if language is not None:
+                    from ghidra.program.model.lang import (
+                        CompilerSpecID,
+                        LanguageID,
+                    )
+                    from ghidra.program.util import DefaultLanguageService
+
+                    lang = DefaultLanguageService.getLanguageService().getLanguage(
+                        LanguageID(language)
+                    )
+                    comp = (
+                        lang.getCompilerSpecByID(CompilerSpecID(compiler))
+                        if compiler
+                        else lang.getDefaultCompilerSpec()
+                    )
+                    program = ghidra_project.importProgram(snapshot, lang, comp)
+                else:
+                    program = ghidra_project.importProgram(snapshot)
+                if program is None:
+                    raise RuntimeError(f"Ghidra failed to import '{snapshot.name}'.")
+                program_name = snapshot.name
+                ghidra_project.saveAs(program, "/", program_name, True)
             except Exception as e:
                 stack.close()
                 msg = str(e)
@@ -329,12 +347,11 @@ def decompile_binary(
                 raise click.ClickException(hint) from e
 
             with stack:
-                program = flat_api.getCurrentProgram()
                 if base_addr is not None:
                     _rebase_program(program, base_addr)
 
                 if entry is not None:
-                    _mark_entry(program, flat_api, entry)
+                    _mark_entry(program, entry)
                 if gdt:
                     _apply_gdts(program, gdt)
 
@@ -343,7 +360,6 @@ def decompile_binary(
 
                 _run_analysis(
                     program,
-                    flat_api,
                     verbose=verbose_analysis,
                     aggressive=aggressive,
                 )

@@ -15,7 +15,6 @@ from ghidra_decomp.artifacts import (
 )
 from ghidra_decomp.decompiler.constants import (
     STATUS_FAILED,
-    STATUS_FALLBACK,
     STATUS_SUCCESS,
 )
 from ghidra_decomp.decompiler.extract.functions import (
@@ -117,8 +116,9 @@ def write_function_artifacts(
         pcode_payload: dict | None = None
         notes: list[dict] = []
         polished = False
+        indirect_calls: list[dict] = []
         if not assembly:
-            status = STATUS_FALLBACK
+            status = STATUS_FAILED
             error = "function contains no instructions"
             content = header + _failure_comment(error)
         else:

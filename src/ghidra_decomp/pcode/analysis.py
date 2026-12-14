@@ -100,7 +100,10 @@ def _blocks(high_function, time_to_seq: dict[int, int]) -> list[dict[str, Any]]:
         pred = [block_index(block.getIn(i)) for i in range(block.getInSize())]
         ops_seq = []
         for op in list(block.getIterator()):
-            seq = time_to_seq.get(op.getSeqnum().getTime())
+            seqnum = op.getSeqnum()
+            if seqnum is None:
+                continue
+            seq = time_to_seq.get(seqnum.getTime())
             if seq is not None:
                 ops_seq.append(seq)
         idx = block_index(block, position)
@@ -256,7 +259,7 @@ def _resolve_string_arg(varnode, program) -> str | None:
         default_space = addr_factory.getDefaultAddressSpace()
         listing = listing_fn()
     except Exception:  # noqa: BLE001
-        _log.debug("failed to get address factory or listing", exc_info=True)
+        _log.warning("failed to get address factory or listing", exc_info=True)
         return None
 
     offset = _walk_to_constant(varnode)
@@ -322,14 +325,14 @@ def _read_string_at(offset: int, default_space, listing) -> str | None:
         addr = default_space.getAddress(offset)
         data = listing.getDataAt(addr)
     except Exception:  # noqa: BLE001
-        _log.debug("failed to resolve address %#x for string lookup", offset)
+        _log.warning("failed to resolve address %#x for string lookup", offset)
         return None
     if data is None:
         return None
     try:
         value = data.getValue()
     except Exception:  # noqa: BLE001
-        _log.debug("failed to get data value at %#x", offset)
+        _log.warning("failed to get data value at %#x", offset)
         return None
     if isinstance(value, str):
         return value
@@ -396,7 +399,11 @@ def _extract_table_base(load_op, program) -> tuple[int, int] | None:
         base_def = base_vn.getDef() if base_vn is not None else None
         if base_def is not None and str(base_def.getMnemonic()) == "PTRSUB":
             ptrsub_inputs = list(_op_inputs(base_def))
-            if len(ptrsub_inputs) >= 2 and ptrsub_inputs[1].isConstant():
+            if (
+                len(ptrsub_inputs) >= 2
+                and ptrsub_inputs[1] is not None
+                and ptrsub_inputs[1].isConstant()
+            ):
                 return int(ptrsub_inputs[1].getOffset()), stride
 
     if mnemonic == "INT_ADD" and len(sub_inputs) >= 2:

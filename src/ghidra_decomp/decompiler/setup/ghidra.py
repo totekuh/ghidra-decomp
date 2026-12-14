@@ -137,7 +137,7 @@ def _rebase_program(program, base_addr: str) -> None:
         program.endTransaction(tid, success)
 
 
-def _mark_entry(program, flat_api, entry: str) -> None:
+def _mark_entry(program, entry: str) -> None:
     """Disassemble from entry, create a function there, mark as program entry."""
     entry_addr = _parse_address(program, entry, label="entry", param_hint="'--entry'")
     if not program.getMemory().contains(entry_addr):
@@ -146,6 +146,9 @@ def _mark_entry(program, flat_api, entry: str) -> None:
         )
     click.echo(f"Entry:   {entry_addr}")
 
+    from ghidra.program.flatapi import FlatProgramAPI
+
+    flat_api = FlatProgramAPI(program)
     success = False
     tid = program.startTransaction("Mark entry point")
     try:
@@ -211,7 +214,7 @@ def _apply_pdb(program, pdb_path: Path) -> None:
 
         PdbUniversalAnalyzer.setPdbFileOption(program, JavaFile(str(pdb_path)))
     except (ImportError, AttributeError):
-        logger.debug(
+        logger.warning(
             "PdbUniversalAnalyzer API not available, using file copy fallback",
             exc_info=True,
         )
@@ -232,16 +235,17 @@ def _default_pdb_cache() -> Path:
     return root / "ghidra-decomp"
 
 
-def _run_analysis(
-    program, flat_api, *, verbose: bool = False, aggressive: bool = False
-) -> None:
+def _run_analysis(program, *, verbose: bool = False, aggressive: bool = False) -> None:
     """Run Ghidra's auto-analysis on the program."""
+    from ghidra.program.flatapi import FlatProgramAPI
+
     click.echo("Running auto-analysis...")
     if verbose:
-        from ghidra.program.flatapi import FlatProgramAPI
         from ghidra.util.task import ConsoleTaskMonitor
 
         flat_api = FlatProgramAPI(program, ConsoleTaskMonitor())
+    else:
+        flat_api = FlatProgramAPI(program)
     success = False
     tid = program.startTransaction("Auto-analysis")
     try:
@@ -249,7 +253,13 @@ def _run_analysis(
             from ghidra.program.model.listing import Program
 
             options = program.getOptions(Program.ANALYSIS_PROPERTIES)
-            options.setBoolean("Decompiler Parameter ID", True)
+            option_name = "Decompiler Parameter ID"
+            if not options.contains(option_name):
+                logger.warning(
+                    "--aggressive: analysis option %r not found in this Ghidra version",
+                    option_name,
+                )
+            options.setBoolean(option_name, True)
         flat_api.analyzeAll(program)
         success = True
     finally:

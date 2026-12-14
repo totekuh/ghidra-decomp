@@ -1822,7 +1822,9 @@ def test_call_arg_string_value_through_ptrsub():
     ptrsub_out = FakeVarnode(0x500, space="unique")
     FakeOp("PTRSUB", ptrsub_out, [const(0, 8), const(0x120000, 8)])
 
-    call = FakeOp("CALL", None, [target, FakeVarnode(0x300), FakeVarnode(0x400), ptrsub_out])
+    call = FakeOp(
+        "CALL", None, [target, FakeVarnode(0x300), FakeVarnode(0x400), ptrsub_out]
+    )
     listing = FakeListing({0x120000: FakeData("LOGIN user=%s pass=hunter2")})
     program = fake_program(
         functions={

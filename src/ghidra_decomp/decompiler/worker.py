@@ -169,7 +169,7 @@ def _decompile_one(
                     list(hf.getPcodeOps()), program
                 )
         except Exception:
-            logger.debug(
+            logger.warning(
                 "CALLIND resolution failed for %s", func.getName(), exc_info=True
             )
     pcode_payload: dict | None = None
@@ -211,7 +211,7 @@ def _decompile_one(
     error = (
         result.getErrorMessage() if result is not None else None
     ) or "decompilation did not complete"
-    status = STATUS_FAILED if _is_timeout_error(error) else STATUS_FALLBACK
+    status = STATUS_FAILED
     return (
         status,
         str(error),
@@ -324,7 +324,9 @@ def _enrich_calls_with_stores(
             call_record["_passed_to"] = passed_to
             call_record["_returned"] = returned
         except Exception:
-            logger.debug("store tracing failed for call at seq %d", seq, exc_info=True)
+            logger.warning(
+                "store tracing failed for call at seq %d", seq, exc_info=True
+            )
 
 
 def _high_function_locals(result) -> list[dict]:
@@ -449,7 +451,15 @@ def _decompile_functions(
                     length=len(pending), label="Decompiling", show_pos=True
                 ) as bar:
                     for future in as_completed(pending):
-                        address, outcome = future.result()
+                        try:
+                            address, outcome = future.result()
+                        except Exception:
+                            logger.warning(
+                                "worker future raised unexpectedly",
+                                exc_info=True,
+                            )
+                            bar.update(1)
+                            continue
                         results[address] = outcome
                         bar.update(1)
     finally:

@@ -340,7 +340,7 @@ def write_indexes_and_manifest(
         },
     }
     run_state_path = output / ".run-state.json"
-    run_state_path.unlink()
+    run_state_path.unlink(missing_ok=True)
     fsync_tree(output)
     atomic_write_json(output / "manifest.json", manifest)
 

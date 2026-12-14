@@ -171,7 +171,8 @@ def _output_is_stored(output_vn, ops_raw: list, call_seq: int) -> bool:
         for op in ops_raw:
             try:
                 seq = op.getSeqnum().getTime()
-            except Exception:  # noqa: BLE001, S112
+            except Exception:
+                logger.warning("failed to get op seqnum in store check", exc_info=True)
                 continue
             if seq <= call_seq:
                 continue
@@ -185,7 +186,10 @@ def _output_is_stored(output_vn, ops_raw: list, call_seq: int) -> bool:
                     if _varnode_key(inp) in traced:
                         matched = True
                         break
-                except Exception:  # noqa: BLE001, S112
+                except Exception:
+                    logger.warning(
+                        "failed to key varnode in store check", exc_info=True
+                    )
                     continue
             if not matched:
                 continue
@@ -219,7 +223,8 @@ def _output_is_returned(output_vn, ops_raw: list, call_seq: int) -> bool:
         for op in ops_raw:
             try:
                 seq = op.getSeqnum().getTime()
-            except Exception:  # noqa: BLE001, S112
+            except Exception:
+                logger.warning("failed to get op seqnum in return check", exc_info=True)
                 continue
             if seq <= call_seq:
                 continue
@@ -233,7 +238,10 @@ def _output_is_returned(output_vn, ops_raw: list, call_seq: int) -> bool:
                     if _varnode_key(inp) in traced:
                         matched = True
                         break
-                except Exception:  # noqa: BLE001, S112
+                except Exception:
+                    logger.warning(
+                        "failed to key varnode in return check", exc_info=True
+                    )
                     continue
             if not matched:
                 continue

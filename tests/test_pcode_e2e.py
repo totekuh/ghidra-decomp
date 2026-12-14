@@ -341,7 +341,9 @@ def test_string_value_direct_constant(string_value_corpus):
     snprintfs = [c for c in payload["calls"] if c["callee"] == "snprintf"]
     assert snprintfs, "snprintf call not found in level0_direct"
     fmt_strings = [
-        a.get("string_value") for c in snprintfs for a in c["args"]
+        a.get("string_value")
+        for c in snprintfs
+        for a in c["args"]
         if "string_value" in a
     ]
     assert any("LOGIN" in s and "%s" in s for s in fmt_strings), (
@@ -355,7 +357,9 @@ def test_string_value_indirect_pointer(string_value_corpus):
     snprintfs = [c for c in payload["calls"] if c["callee"] == "snprintf"]
     assert snprintfs
     fmt_strings = [
-        a.get("string_value") for c in snprintfs for a in c["args"]
+        a.get("string_value")
+        for c in snprintfs
+        for a in c["args"]
         if "string_value" in a
     ]
     assert any("CONNECT" in s for s in fmt_strings), (
@@ -369,8 +373,7 @@ def test_string_value_cross_function(string_value_corpus):
     calls = [c for c in payload["calls"] if c["callee"] == "inner_format"]
     assert calls, "inner_format call not found"
     fmt_strings = [
-        a.get("string_value") for c in calls for a in c["args"]
-        if "string_value" in a
+        a.get("string_value") for c in calls for a in c["args"] if "string_value" in a
     ]
     assert any("AUTH" in s and "NTLM" in s for s in fmt_strings), (
         f"cross-function format string not resolved; saw {fmt_strings}"
@@ -383,7 +386,9 @@ def test_string_value_multiple_formats(string_value_corpus):
     snprintfs = [c for c in payload["calls"] if c["callee"] == "snprintf"]
     assert len(snprintfs) >= 2, "expected at least 2 snprintf calls"
     fmt_strings = [
-        a.get("string_value") for c in snprintfs for a in c["args"]
+        a.get("string_value")
+        for c in snprintfs
+        for a in c["args"]
         if "string_value" in a
     ]
     assert any("bpalogin" in s for s in fmt_strings), (
@@ -400,7 +405,9 @@ def test_string_value_command_injection(string_value_corpus):
     snprintfs = [c for c in payload["calls"] if c["callee"] == "snprintf"]
     assert snprintfs
     fmt_strings = [
-        a.get("string_value") for c in snprintfs for a in c["args"]
+        a.get("string_value")
+        for c in snprintfs
+        for a in c["args"]
         if "string_value" in a
     ]
     assert any("ping" in s and "%s" in s for s in fmt_strings), (
@@ -413,7 +420,9 @@ def test_string_value_conditional_branches(string_value_corpus):
     payload = _function_pcode(string_value_corpus, "level4_conditional")
     snprintfs = [c for c in payload["calls"] if c["callee"] == "snprintf"]
     fmt_strings = [
-        a.get("string_value") for c in snprintfs for a in c["args"]
+        a.get("string_value")
+        for c in snprintfs
+        for a in c["args"]
         if "string_value" in a
     ]
     assert any("curl" in s or "https" in s for s in fmt_strings), (

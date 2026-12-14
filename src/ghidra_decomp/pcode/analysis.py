@@ -209,7 +209,12 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
                 _log.warning(
                     "failed to resolve callee address for CALL op", exc_info=True
                 )
-        args = [_varnode_ref(vn, namer) for vn in inputs[1:]]
+        args = [
+            _varnode_ref(vn, namer)
+            if vn is not None
+            else {"null": True, "size": 0}
+            for vn in inputs[1:]
+        ]
         for i, vn in enumerate(inputs[1:]):
             if vn is None:
                 continue
@@ -530,8 +535,9 @@ def _resolve_indirect_calls(ops: list, program) -> list[dict[str, Any]]:
                     func = fm.getFunctionContaining(addr)
                 if func is not None:
                     target_entry = func.getEntryPoint().toString()
-                    if target_entry not in seen_targets:
-                        seen_targets.add(target_entry)
+                    dedup_key = (call_site, target_entry)
+                    if dedup_key not in seen_targets:
+                        seen_targets.add(dedup_key)
                         out.append(
                             {
                                 "call_site": call_site,
@@ -562,9 +568,10 @@ def _resolve_indirect_calls(ops: list, program) -> list[dict[str, Any]]:
             base_int, stride = result
             entries = _scan_table_entries(mem, fm, base_int, stride, addr_factory)
             for target_entry, target_name in entries:
-                if target_entry in seen_targets:
+                dedup_key = (call_site, target_entry)
+                if dedup_key in seen_targets:
                     continue
-                seen_targets.add(target_entry)
+                seen_targets.add(dedup_key)
                 out.append(
                     {
                         "call_site": call_site,
@@ -729,7 +736,7 @@ def _resolve_callother_stores(ops: list[dict[str, Any]], program) -> None:
             op_dict["inputs"] = [
                 {"const": 0, "size": userop_input["size"]},
                 inputs[1],
-                {"const": 0, "size": inputs[3]["const"]},
+                inputs[2],
             ]
         else:
             op_dict["inputs"] = [

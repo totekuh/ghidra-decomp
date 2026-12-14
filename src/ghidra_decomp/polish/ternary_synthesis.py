@@ -44,6 +44,14 @@ def _extract_single_assignment(branch) -> tuple | None:
     if assign is None:
         return None
 
+    is_plain_assign = False
+    for child in assign.children:
+        if not child.is_named and node_text(child) == "=":
+            is_plain_assign = True
+            break
+    if not is_plain_assign:
+        return None
+
     lhs = assign.child_by_field_name("left")
     rhs = assign.child_by_field_name("right")
     if lhs is None or rhs is None:

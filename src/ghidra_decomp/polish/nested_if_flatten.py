@@ -6,7 +6,10 @@ from ._parser import apply_edits, node_text, parse
 from .prelude import get_indent
 
 
-def _has_or_operator(node) -> bool:
+def _needs_parens_for_and(node) -> bool:
+    """Check if a condition node needs parentheses when joined with &&."""
+    if node.type in ("conditional_expression", "assignment_expression", "comma_expression"):
+        return True
     if node.type == "binary_expression":
         for child in node.children:
             if child.type == "||":
@@ -24,9 +27,7 @@ def _collect_conditions_and_body(if_node) -> tuple | None:
 
     while True:
         if current.child_by_field_name("alternative") is not None:
-            if not conditions:
-                return None
-            break
+            return None
 
         cond_node = current.child_by_field_name("condition")
         if cond_node is None:
@@ -39,7 +40,7 @@ def _collect_conditions_and_body(if_node) -> tuple | None:
         )
         cond_text = node_text(cond_inner)
 
-        if _has_or_operator(cond_inner):
+        if _needs_parens_for_and(cond_inner):
             cond_text = f"({cond_text})"
 
         conditions.append(cond_text)

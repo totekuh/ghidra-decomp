@@ -216,8 +216,22 @@ def synthesize_vtables(c_code: str) -> str:
                 continue
 
             safe_name = base_var.replace("*", "").replace(" ", "")
-            vtable_name = f"_vtable_{safe_name}"
-            obj_name = f"_vobj_{safe_name}"
+            func_name = ""
+            declarator = func_def.child_by_field_name("declarator")
+            if declarator is not None:
+                for child in declarator.children:
+                    if child.type == "identifier":
+                        func_name = node_text(child)
+                        break
+                    if child.type == "function_declarator":
+                        for sub in child.children:
+                            if sub.type == "identifier":
+                                func_name = node_text(sub)
+                                break
+                        break
+            prefix = f"{func_name}_" if func_name else ""
+            vtable_name = f"_vtable_{prefix}{safe_name}"
+            obj_name = f"_vobj_{prefix}{safe_name}"
 
             fields = "; ".join(f"code *vfunc_0x{off:x}" for off in offsets)
             vtable_td = f"typedef struct {{ {fields}; }} {vtable_name};"

@@ -20,6 +20,23 @@ def _is_one(node) -> bool:
     return False
 
 
+_COMPARISON_OPS = frozenset({"<", ">", "<=", ">=", "==", "!="})
+
+
+def _is_already_boolean(node) -> bool:
+    """Check if a node's value is guaranteed boolean (0 or 1)."""
+    if node.type == "unary_expression":
+        op = node.child(0)
+        return op is not None and node_text(op) == "!"
+    if node.type == "binary_expression":
+        for c in node.children:
+            if c.type in _COMPARISON_OPS or c.type in ("&&", "||"):
+                return True
+    if node.type == "parenthesized_expression" and node.named_child_count > 0:
+        return _is_already_boolean(node.named_children[0])
+    return False
+
+
 def _get_return_expr(return_stmt) -> ts.Node | None:
     for child in return_stmt.named_children:
         if child.type != "return":
@@ -93,10 +110,16 @@ def simplify_returns(c_code: str) -> str:
         indent = get_indent(second_last, c_code)
 
         if if_one and trail_zero:
-            replacement = f"{indent}return {cond_text};"
+            if _is_already_boolean(cond_inner):
+                replacement = f"{indent}return {cond_text};"
+            else:
+                replacement = f"{indent}return ({cond_text}) != 0;"
         else:
-            negated = negate_condition(cond_text, cond_inner)
-            replacement = f"{indent}return {negated};"
+            if _is_already_boolean(cond_inner):
+                negated = negate_condition(cond_text, cond_inner)
+                replacement = f"{indent}return {negated};"
+            else:
+                replacement = f"{indent}return !({cond_text});"
 
         start = second_last.start_byte
         while start > 0 and c_code[start - 1] in (" ", "\t"):

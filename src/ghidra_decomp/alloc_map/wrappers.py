@@ -164,6 +164,7 @@ def _output_is_stored(output_vn, ops_raw: list, call_seq: int) -> bool:
     try:
         out_key = _varnode_key(output_vn)
     except Exception:  # noqa: BLE001
+        logger.warning("varnode key failed in _output_is_stored entry", exc_info=True)
         return False
     traced: set[tuple] = {out_key}
     changed = True
@@ -223,6 +224,7 @@ def _output_is_returned(output_vn, ops_raw: list, call_seq: int) -> bool:
     try:
         out_key = _varnode_key(output_vn)
     except Exception:  # noqa: BLE001
+        logger.warning("varnode key failed in _output_is_returned entry", exc_info=True)
         return False
     traced: set[tuple] = {out_key}
     changed = True

@@ -169,6 +169,10 @@ def synthesize_struct_fields(c_code: str) -> str:
             for offset, field_type, _node in access_list:
                 if offset not in distinct_offsets:
                     distinct_offsets[offset] = field_type
+                elif distinct_offsets[offset] != field_type:
+                    distinct_offsets[offset] = None
+
+            distinct_offsets = {k: v for k, v in distinct_offsets.items() if v is not None}
 
             if len(distinct_offsets) < 2:
                 continue

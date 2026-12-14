@@ -115,9 +115,10 @@ def apply_edits(source: str, edits: list[tuple[int, int, str]]) -> str:
         ):
             continue
         filtered.append((start, end, replacement))
+    source_bytes = source.encode("utf-8")
     for start, end, replacement in reversed(filtered):
-        source = source[:start] + replacement + source[end:]
-    return source
+        source_bytes = source_bytes[:start] + replacement.encode("utf-8") + source_bytes[end:]
+    return source_bytes.decode("utf-8")
 
 
 def node_text(node: ts.Node) -> str:

@@ -756,7 +756,7 @@ uint f(uint c) {
 }
 """
     result = _rs(code)
-    assert "return c;" in result
+    assert "return (c) != 0;" in result
     assert "if" not in result
 
 
@@ -770,7 +770,7 @@ uint f(uint c) {
 }
 """
     result = _rs(code)
-    assert "return !(c);" in result or "return !c;" in result
+    assert "return !(c);" in result
     assert "if" not in result
 
 
@@ -1087,8 +1087,8 @@ int f(long *param_1, int x) {
 """
     result = synthesize_vtables(code)
     assert result != code
-    assert "_vtable_param_1" in result
-    assert "_vobj_param_1" in result
+    assert "_vtable_f_param_1" in result
+    assert "_vobj_f_param_1" in result
     assert "->_vtable->vfunc_0x0" in result
     assert "->_vtable->vfunc_0x8" in result
     assert is_parseable(result)
@@ -1121,8 +1121,8 @@ int f(long *p1, long *p2, int x) {
 """
     result = synthesize_vtables(code)
     assert result != code
-    assert "_vtable_p1" in result
-    assert "_vtable_p2" in result
+    assert "_vtable_f_p1" in result
+    assert "_vtable_f_p2" in result
     assert "vfunc_0x0" in result
     assert "vfunc_0x8" in result
     assert "vfunc_0x10" in result
@@ -1187,8 +1187,8 @@ int FUN_00401d22(long *param_1,undefined8 *param_2,undefined4 param_3)
 """
     result = synthesize_vtables(code)
     assert result != code
-    assert "((_vobj_param_1 *)param_1)->_vtable->vfunc_0x0" in result
-    assert "((_vobj_param_1 *)param_1)->_vtable->vfunc_0x8" in result
+    assert "((_vobj_FUN_00401d22_param_1 *)param_1)->_vtable->vfunc_0x0" in result
+    assert "((_vobj_FUN_00401d22_param_1 *)param_1)->_vtable->vfunc_0x8" in result
     # param_2 only has 1 slot, should be untouched
     assert "(**(code **)*param_2)" in result
     assert is_parseable(result)

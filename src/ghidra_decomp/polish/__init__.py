@@ -66,12 +66,12 @@ def polish(c_code: str, *, skip: bool = False) -> tuple[str, bool]:
         try:
             result = transform(current)
         except Exception:
-            logger.debug("polish transform %s raised, skipping", name, exc_info=True)
+            logger.warning("polish transform %s raised, skipping", name, exc_info=True)
             continue
 
         tree = parse(result)
         if has_error(tree.root_node):
-            logger.debug(
+            logger.warning(
                 "polish transform %s produced unparseable output, reverting", name
             )
             continue
@@ -87,7 +87,7 @@ def polish(c_code: str, *, skip: bool = False) -> tuple[str, bool]:
 
     tree = parse(inject_prelude(stripped))
     if has_error(tree.root_node):
-        logger.debug("polished output fails final parse check, returning original")
+        logger.warning("polished output fails final parse check, returning original")
         return c_code, False
 
     return stripped, True

@@ -213,9 +213,9 @@ class TestSymbolServerUrl:
             "MpSvc.pdb/BD124415890CD9D15591374C078A9B661/MpSvc.pdb"
         )
 
-    def test_age_appended_as_decimal(self):
+    def test_age_appended_as_hex(self):
         info = RsdsInfo(guid="AABB", age=12, pdb_name="x.pdb", pdb_path="x.pdb")
-        assert "/AABB12/x.pdb" in symbol_server_url(info)
+        assert "/AABBC/x.pdb" in symbol_server_url(info)
 
 
 # ---------------------------------------------------------------------------

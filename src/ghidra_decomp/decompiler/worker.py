@@ -442,7 +442,26 @@ def _decompile_functions(
                 functions, label="Decompiling", show_pos=True
             ) as bar:
                 for func in bar:
-                    address, outcome = work(func)
+                    try:
+                        address, outcome = work(func)
+                    except Exception as exc:
+                        address = func.getEntryPoint().toString()
+                        logger.warning(
+                            "worker raised for %s",
+                            address,
+                            exc_info=True,
+                        )
+                        outcome = (
+                            STATUS_FAILED,
+                            f"worker exception: {exc}",
+                            "",
+                            [],
+                            None,
+                            None,
+                            None,
+                            [],
+                            None,
+                        )
                     results[address] = outcome
         else:
             with ThreadPoolExecutor(max_workers=workers) as pool:

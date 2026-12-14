@@ -217,20 +217,29 @@ def _validate_allocator_entry(name: str, spec: Any, path: Path) -> None:
         )
     keys = set(spec)
     if keys == {"index"}:
-        if not isinstance(spec["index"], int):
+        if not isinstance(spec["index"], int) or isinstance(spec["index"], bool):
             raise ValueError(
                 f"{path}: allocator {name!r}: 'index' must be an int, "
                 f"got {type(spec['index']).__name__}"
+            )
+        if spec["index"] < 0:
+            raise ValueError(
+                f"{path}: allocator {name!r}: 'index' must be non-negative, "
+                f"got {spec['index']}"
             )
     elif keys == {"product"}:
         prod = spec["product"]
         if (
             not isinstance(prod, list)
             or len(prod) != 2
-            or not all(isinstance(v, int) for v in prod)
+            or not all(isinstance(v, int) and not isinstance(v, bool) for v in prod)
         ):
             raise ValueError(
                 f"{path}: allocator {name!r}: 'product' must be a list of two ints"
+            )
+        if any(v < 0 for v in prod):
+            raise ValueError(
+                f"{path}: allocator {name!r}: 'product' values must be non-negative"
             )
     else:
         raise ValueError(

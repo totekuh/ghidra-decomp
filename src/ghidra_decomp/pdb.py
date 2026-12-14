@@ -115,9 +115,10 @@ def parse_rsds(binary: Path) -> RsdsInfo | None:
         d4 = guid_bytes[8:16].hex().upper()
         guid = f"{d1:08X}{d2:04X}{d3:04X}{d4}"
 
-        pdb_name = (
-            pdb_path_str.rsplit("\\", 1)[-1] if "\\" in pdb_path_str else pdb_path_str
-        )
+        raw_name = pdb_path_str.replace("\\", "/").rsplit("/", 1)[-1]
+        if not raw_name or raw_name in (".", ".."):
+            return None
+        pdb_name = raw_name
 
         return RsdsInfo(guid=guid, age=age, pdb_name=pdb_name, pdb_path=pdb_path_str)
 
@@ -126,12 +127,12 @@ def parse_rsds(binary: Path) -> RsdsInfo | None:
 
 def symbol_server_url(info: RsdsInfo) -> str:
     """Build the Microsoft symbol server URL for a PDB."""
-    return f"{_SYMBOL_SERVER}/{info.pdb_name}/{info.guid}{info.age}/{info.pdb_name}"
+    return f"{_SYMBOL_SERVER}/{info.pdb_name}/{info.guid}{info.age:X}/{info.pdb_name}"
 
 
 def pdb_cache_path(info: RsdsInfo, cache_dir: Path) -> Path:
     """Canonical local path for a cached PDB."""
-    return cache_dir / "pdb" / info.pdb_name / f"{info.guid}{info.age}" / info.pdb_name
+    return cache_dir / "pdb" / info.pdb_name / f"{info.guid}{info.age:X}" / info.pdb_name
 
 
 def fetch_pdb(info: RsdsInfo, cache_dir: Path) -> Path | None:
@@ -148,7 +149,7 @@ def fetch_pdb(info: RsdsInfo, cache_dir: Path) -> Path | None:
     if pdb_bytes is None:
         compressed_name = info.pdb_name[:-1] + "_"
         compressed_url = (
-            f"{_SYMBOL_SERVER}/{info.pdb_name}/{info.guid}{info.age}/{compressed_name}"
+            f"{_SYMBOL_SERVER}/{info.pdb_name}/{info.guid}{info.age:X}/{compressed_name}"
         )
         cab_bytes = _download(compressed_url)
         if cab_bytes is None:

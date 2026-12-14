@@ -118,6 +118,19 @@ def _count_reads(root, var_name: str) -> int:
     return count
 
 
+def _has_side_effect(node) -> bool:
+    """Check if a node contains side effects (calls, ++/--, assignments)."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if n.type in ("call_expression", "update_expression"):
+            return True
+        if n.type == "assignment_expression":
+            return True
+        stack.extend(n.children)
+    return False
+
+
 def eliminate_dead_variables(c_code: str) -> str:
     tree = parse(c_code)
     root = tree.root_node
@@ -149,7 +162,7 @@ def eliminate_dead_variables(c_code: str) -> str:
                         break
                 if expr is not None:
                     rhs = expr.child_by_field_name("right")
-                    if rhs is not None and has_call_expression(rhs):
+                    if rhs is not None and _has_side_effect(rhs):
                         rhs_text = node_text(rhs)
                         start, end = line_byte_range(assign_stmt, c_code)
                         indent = c_code[start : assign_stmt.start_byte]
@@ -159,8 +172,19 @@ def eliminate_dead_variables(c_code: str) -> str:
                         edits.append((start, end, ""))
 
             if declarator_idx is None:
+                init_expr = None
+                for sub in decl_node.children:
+                    if sub.type == "init_declarator":
+                        init_val = sub.child_by_field_name("value")
+                        if init_val is not None and _has_side_effect(init_val):
+                            init_expr = init_val
+                        break
                 start, end = line_byte_range(decl_node, c_code)
-                edits.append((start, end, ""))
+                if init_expr is not None:
+                    indent = c_code[start : decl_node.start_byte]
+                    edits.append((start, end, indent + node_text(init_expr) + ";\n"))
+                else:
+                    edits.append((start, end, ""))
 
     if not edits:
         return c_code

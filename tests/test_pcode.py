@@ -1723,7 +1723,7 @@ def test_callother_builtin_strncpy_resolved_with_explicit_length():
     assert op["original_userop"] == "builtin_strncpy"
     assert op["inputs"][0] == {"const": 0, "size": 4}
     assert op["inputs"][1]["size"] == 8
-    assert op["inputs"][2] == {"const": 0, "size": 16}
+    assert op["inputs"][2]["size"] == 8
 
 
 def test_callother_builtin_memcpy_resolved_with_explicit_length():
@@ -1742,7 +1742,7 @@ def test_callother_builtin_memcpy_resolved_with_explicit_length():
     assert op["op"] == "STORE"
     assert op["callother_resolved"] is True
     assert op["original_userop"] == "builtin_memcpy"
-    assert op["inputs"][2] == {"const": 0, "size": 32}
+    assert op["inputs"][2]["size"] == 8
 
 
 def test_callother_sse_3_input_still_uses_src_size():

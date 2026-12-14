@@ -66,6 +66,17 @@ def _indent(source: str, byte: int) -> str:
     return source[_line_start(source, byte) : byte]
 
 
+def _has_declaration(node) -> bool:
+    """Check if the node tree contains a declaration statement."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if n.type == "declaration":
+            return True
+        stack.extend(n.children)
+    return False
+
+
 def _reindent(text: str, pad: str = "  ") -> str:
     lines = text.split("\n")
     return "\n".join(pad + ln if ln.strip() else ln for ln in lines)
@@ -120,6 +131,9 @@ def _collect_block_edits(block, source: str, edits: list) -> None:
             # output); wrapping it in a new block would produce garbage.
             continue
         else:
+            intervening_tree = parse(f"void _f(void) {{ {intervening} }}")
+            if _has_declaration(intervening_tree.root_node):
+                continue
             body = _reindent(intervening)
             replacement = f"{indent}if ({negated}) {{{body}{indent}}}\n"
 

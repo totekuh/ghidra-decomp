@@ -281,10 +281,10 @@ def test_filter_keeps_referenced_from_function_params():
     assert "mwifiex_private" in filtered["structs"]
 
 
-def test_filter_returns_all_when_no_references():
+def test_filter_returns_empty_when_no_references():
     raw = build_struct_map(SAMPLE_TYPES)
     filtered = filter_referenced_types(raw)
-    assert filtered["structs"] == raw["structs"]
+    assert filtered["structs"] == {}
 
 
 def test_filter_drops_all_structs_when_references_are_non_struct_names():

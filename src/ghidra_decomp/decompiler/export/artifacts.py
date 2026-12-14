@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from pathlib import Path
 
 import click
+
+logger = logging.getLogger(__name__)
 
 from ghidra_decomp.artifacts import (
     SCHEMA_VERSION,
@@ -16,6 +19,7 @@ from ghidra_decomp.artifacts import (
 )
 from ghidra_decomp.decompiler.constants import (
     STATUS_FAILED,
+    STATUS_FALLBACK,
     STATUS_SUCCESS,
 )
 from ghidra_decomp.decompiler.extract.functions import (
@@ -105,7 +109,10 @@ def write_function_artifacts(
                                 pc["_function_name"] = name
                             all_pcode_calls[addr] = pcode_calls
                     except (OSError, json.JSONDecodeError, KeyError):
-                        pass
+                        logger.warning(
+                            "failed to read pcode sidecar for reused function %s at %s",
+                            name, addr, exc_info=True,
+                        )
             record = dict(reused)
             record["decompilation"] = {
                 **record["decompilation"],
@@ -164,7 +171,7 @@ def write_function_artifacts(
                 from ghidra_decomp.polish import polish as polish_code
 
                 c_code, polished = polish_code(c_code)
-            if status == STATUS_SUCCESS:
+            if status in (STATUS_SUCCESS, STATUS_FALLBACK):
                 content = header + c_code
             else:
                 if status == STATUS_FAILED:

@@ -72,7 +72,7 @@ def build_wrapper_entries(
                         break
                     next_callee = inner_chain[0]
                     if next_callee in wrapper_db:
-                        next_args = _build_forwarded_args(current_args, wrapper_spec)
+                        next_args = _build_forwarded_args(current_args, wrapper_db[current_callee])
                         if next_args is None:
                             break
                         current_callee = next_callee
@@ -109,20 +109,43 @@ def _resolve_call_args(
             }
         return {"size": None, "size_expr": "variable", "size_vn": None}
 
+    if "const_size" in spec:
+        return {"size": spec["const_size"], "size_expr": "const", "size_vn": None}
+
     return None
 
 
 def _build_forwarded_args(
-    caller_args: list[dict[str, Any]], wrapper_spec: dict[str, Any]
+    caller_args: list[dict[str, Any]], cand: dict[str, Any]
 ) -> list[dict[str, Any]] | None:
-    """Build the argument list for the next level of wrapper chain."""
-    if "index" in wrapper_spec:
-        idx = wrapper_spec["index"]
+    """Build the argument list as the inner callee sees them."""
+    param_mapping = cand.get("param_mapping")
+    const_args = cand.get("const_args")
+    num_args = cand.get("num_args")
+    if param_mapping is not None and num_args is not None:
+        inner_args: list[dict[str, Any]] = []
+        for i in range(num_args):
+            if i in param_mapping:
+                outer_idx = param_mapping[i]
+                if outer_idx < len(caller_args):
+                    inner_args.append(caller_args[outer_idx])
+                else:
+                    return None
+            elif const_args and i in const_args:
+                inner_args.append({"const": const_args[i], "size": 0})
+            else:
+                return None
+        return inner_args
+    spec = cand.get("size_spec") or cand.get("inner_spec")
+    if spec is None:
+        return None
+    if "index" in spec:
+        idx = spec["index"]
         if idx >= len(caller_args):
             return None
         return [caller_args[idx]]
-    if "product" in wrapper_spec:
-        idx_a, idx_b = wrapper_spec["product"]
+    if "product" in spec:
+        idx_a, idx_b = spec["product"]
         if idx_a >= len(caller_args) or idx_b >= len(caller_args):
             return None
         return [caller_args[idx_a], caller_args[idx_b]]
@@ -210,7 +233,7 @@ def _derive_wrapper_spec(
         if idx in param_mapping:
             return {"index": param_mapping[idx]}
         if idx in const_args:
-            return inner_spec
+            return {"const_size": const_args[idx]}
         return None
 
     if "product" in inner_spec:
@@ -227,7 +250,7 @@ def _derive_wrapper_spec(
         if a_param is not None and b_param is not None:
             return {"product": [a_param, b_param]}
         if a_const is not None and b_const is not None:
-            return inner_spec
+            return {"const_size": a_const * b_const}
         return None
 
     return None
@@ -243,4 +266,6 @@ def _specs_equivalent(a: dict[str, Any], b: dict[str, Any]) -> bool:
         return True
     if "product" in a and "product" in b:
         return sorted(a["product"]) == sorted(b["product"])
+    if "const_size" in a and "const_size" in b:
+        return a["const_size"] == b["const_size"]
     return False

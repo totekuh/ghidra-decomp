@@ -15,14 +15,15 @@ _PASSTHROUGH_OPS = frozenset(
 )
 
 
-def _trace_backward(varnode) -> Any:
+def _trace_backward(varnode, seen=None) -> Any:
     """Walk backward through COPY/CAST-only chains to the origin varnode.
 
     Returns the origin varnode.  Stops at the first non-passthrough defining
     op or at a varnode with no def (a function input or constant).
     """
     current = varnode
-    seen: set[tuple] = set()
+    if seen is None:
+        seen = set()
     while True:
         try:
             key = _varnode_key(current)
@@ -41,6 +42,21 @@ def _trace_backward(varnode) -> Any:
         inputs = op_inputs(defop)
         if not inputs:
             return current
+        if mnemonic == "MULTIEQUAL":
+            origins = []
+            for inp in inputs:
+                if inp is None:
+                    continue
+                origins.append(_trace_backward(inp, seen=set(seen)))
+            if not origins:
+                return current
+            try:
+                keys = {_varnode_key(o) for o in origins}
+            except Exception:
+                return current
+            if len(keys) == 1:
+                return origins[0]
+            return current
         current = inputs[0]
 
 
@@ -52,7 +68,7 @@ def _collect_param_varnodes(ops_raw: list) -> list[tuple]:
     (CALL targets, globals) are excluded.  Returns a list of varnode keys.
     """
     seen: set[tuple] = set()
-    params: list[tuple] = []
+    params: list[tuple[tuple, int, int]] = []
     for op in ops_raw:
         for inp in op_inputs(op):
             if inp is None or inp.isConstant():
@@ -68,8 +84,15 @@ def _collect_param_varnodes(ops_raw: list) -> list[tuple]:
                 continue
             seen.add(key)
             if inp.getDef() is None and space_name(inp) != "ram":
-                params.append(key)
-    return params
+                sn = space_name(inp)
+                space_order = 0 if sn == "register" else 1
+                try:
+                    offset = int(inp.getOffset())
+                except Exception:
+                    offset = 0
+                params.append((key, space_order, offset))
+    params.sort(key=lambda x: (x[1], x[2]))
+    return [p[0] for p in params]
 
 
 def _param_index_of(varnode, params: list[tuple]) -> int | None:
@@ -297,14 +320,19 @@ def build_wrapper_candidate_from_ops(
     fm = function_manager() if function_manager is not None else None
 
     call_ops: list[tuple[int, Any, str | None, str | None]] = []
-    for seq, op in enumerate(ops_raw):
+    for _idx, op in enumerate(ops_raw):
         mnemonic = str(op.getMnemonic())
         if mnemonic not in CALL_OPS:
+            continue
+        try:
+            call_seq = op.getSeqnum().getTime()
+        except Exception:
+            logger.warning("failed to get seqnum for CALL op in wrapper detection", exc_info=True)
             continue
         callee_name, callee_addr = _resolve_callee(op, program, fm)
         if callee_name is None:
             continue
-        call_ops.append((seq, op, callee_name, callee_addr))
+        call_ops.append((call_seq, op, callee_name, callee_addr))
 
     params = _collect_param_varnodes(ops_raw)
     if not params:

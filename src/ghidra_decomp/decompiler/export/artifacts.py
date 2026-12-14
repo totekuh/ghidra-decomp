@@ -108,6 +108,15 @@ def write_function_artifacts(
                             for pc in pcode_calls:
                                 pc["_function_name"] = name
                             all_pcode_calls[addr] = pcode_calls
+                        reused_alloc = reused_pcode_payload.get("_alloc_entries", [])
+                        if reused_alloc:
+                            all_alloc_entries.extend(reused_alloc)
+                        reused_stack = reused_pcode_payload.get("_stack_entries", [])
+                        if reused_stack:
+                            all_stack_entries.extend(reused_stack)
+                        reused_w = reused_pcode_payload.get("_wrapper_candidate")
+                        if reused_w is not None:
+                            wrapper_candidates[name] = reused_w
                     except (OSError, json.JSONDecodeError, KeyError):
                         logger.warning(
                             "failed to read pcode sidecar for reused function %s at %s",
@@ -182,6 +191,13 @@ def write_function_artifacts(
                 content = header + _failure_comment(error)
 
         atomic_write_text(c_path, content)
+        if pcode_payload is not None:
+            if alloc_entries:
+                pcode_payload["_alloc_entries"] = alloc_entries
+            if stack_entries:
+                pcode_payload["_stack_entries"] = stack_entries
+            if w_info is not None:
+                pcode_payload["_wrapper_candidate"] = w_info
         pcode_artifacts: dict[str, str] = {}
         if pcode and pcode_payload is not None:
             atomic_write_json(pcode_path, pcode_payload)

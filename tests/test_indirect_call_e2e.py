@@ -31,6 +31,7 @@ def decomp_output(tmp_path_factory, ghidra_path):
         "gcc",
         "--timeout",
         "30",
+        "--pcode",
         ghidra_path=ghidra_path,
     )
     return output

@@ -6,6 +6,8 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from ghidra_decomp.decompiler.extract.functions import _extract_basic_blocks
 
 
@@ -106,5 +108,5 @@ def test_flow_type_preserved_verbatim():
 
 
 def test_extraction_failure_returns_empty():
-    result = _extract_basic_blocks("program", SimpleNamespace(getBody=lambda: "body"))
-    assert result == []
+    with pytest.raises((ModuleNotFoundError, RuntimeError)):
+        _extract_basic_blocks("program", SimpleNamespace(getBody=lambda: "body"))

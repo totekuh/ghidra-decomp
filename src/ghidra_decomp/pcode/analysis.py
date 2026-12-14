@@ -269,7 +269,8 @@ def _walk_to_constant(varnode) -> int | None:
     """Walk backward through transparent ops to find a constant offset.
 
     Also checks the high variable's scalar (Ghidra's constant propagation
-    result) as a fallback for GOT-indirected values.
+    result) as a fallback for GOT-indirected values. Follows PTRSUB(0, addr)
+    which Ghidra uses for global/rodata pointer construction.
     """
     current = varnode
     seen: set[int] = set()
@@ -300,6 +301,17 @@ def _walk_to_constant(varnode) -> int | None:
             inputs = list(_op_inputs(defop))
             current = inputs[0] if inputs else None
             continue
+        if mnemonic == "PTRSUB":
+            inputs = list(_op_inputs(defop))
+            if (
+                len(inputs) >= 2
+                and inputs[0] is not None
+                and inputs[0].isConstant()
+                and int(inputs[0].getOffset()) == 0
+                and inputs[1] is not None
+            ):
+                current = inputs[1]
+                continue
         return None
     return None
 

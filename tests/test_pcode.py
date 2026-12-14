@@ -1816,6 +1816,31 @@ def test_call_arg_string_value_from_constant():
     assert "string_value" not in entry["args"][0]
 
 
+def test_call_arg_string_value_through_ptrsub():
+    """String resolved through PTRSUB(0, const_addr) pattern."""
+    target = FakeVarnode(0x128104, space="ram", addr="00128104")
+    ptrsub_out = FakeVarnode(0x500, space="unique")
+    FakeOp("PTRSUB", ptrsub_out, [const(0, 8), const(0x120000, 8)])
+
+    call = FakeOp("CALL", None, [target, FakeVarnode(0x300), FakeVarnode(0x400), ptrsub_out])
+    listing = FakeListing({0x120000: FakeData("LOGIN user=%s pass=hunter2")})
+    program = fake_program(
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "snprintf", hasNoReturn=lambda: False
+            )
+        },
+        listing=listing,
+    )
+
+    payload = serialize_high_function(
+        fake_high_function([call]), fake_func(), program, schema_version=SCHEMA
+    )
+
+    entry = payload["calls"][0]
+    assert entry["args"][2].get("string_value") == "LOGIN user=%s pass=hunter2"
+
+
 def test_call_arg_string_value_through_copy_chain():
     """String resolved through COPY -> CAST transparent op chain."""
     target = FakeVarnode(0x128104, space="ram", addr="00128104")

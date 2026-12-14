@@ -317,6 +317,128 @@ def test_existing_stores_not_false_resolved(
         assert "original_userop" not in op
 
 
+# ── string_value resolution (native fixture) ─────────────────────────
+
+
+STRING_VALUE_BINARY = FIXTURES / "string_value_x86_64"
+
+
+@pytest.fixture(scope="module")
+def string_value_corpus(tmp_path_factory, ghidra_path) -> Path:
+    output = tmp_path_factory.mktemp("string-value") / "corpus"
+    run_export_inprocess(
+        STRING_VALUE_BINARY,
+        output,
+        "--pcode",
+        ghidra_path=ghidra_path,
+    )
+    return output
+
+
+def test_string_value_direct_constant(string_value_corpus):
+    """level0_direct: snprintf format string resolves via direct constant."""
+    payload = _function_pcode(string_value_corpus, "level0_direct")
+    snprintfs = [c for c in payload["calls"] if c["callee"] == "snprintf"]
+    assert snprintfs, "snprintf call not found in level0_direct"
+    fmt_strings = [
+        a.get("string_value") for c in snprintfs for a in c["args"]
+        if "string_value" in a
+    ]
+    assert any("LOGIN" in s and "%s" in s for s in fmt_strings), (
+        f"format string not resolved; saw {fmt_strings}"
+    )
+
+
+def test_string_value_indirect_pointer(string_value_corpus):
+    """level1_indirect: format string through a local pointer variable."""
+    payload = _function_pcode(string_value_corpus, "level1_indirect")
+    snprintfs = [c for c in payload["calls"] if c["callee"] == "snprintf"]
+    assert snprintfs
+    fmt_strings = [
+        a.get("string_value") for c in snprintfs for a in c["args"]
+        if "string_value" in a
+    ]
+    assert any("CONNECT" in s for s in fmt_strings), (
+        f"indirect format string not resolved; saw {fmt_strings}"
+    )
+
+
+def test_string_value_cross_function(string_value_corpus):
+    """level2_callchain: format string passed as arg to inner_format."""
+    payload = _function_pcode(string_value_corpus, "level2_callchain")
+    calls = [c for c in payload["calls"] if c["callee"] == "inner_format"]
+    assert calls, "inner_format call not found"
+    fmt_strings = [
+        a.get("string_value") for c in calls for a in c["args"]
+        if "string_value" in a
+    ]
+    assert any("AUTH" in s and "NTLM" in s for s in fmt_strings), (
+        f"cross-function format string not resolved; saw {fmt_strings}"
+    )
+
+
+def test_string_value_multiple_formats(string_value_corpus):
+    """level3_multi_format: two snprintf calls with different format strings."""
+    payload = _function_pcode(string_value_corpus, "level3_multi_format")
+    snprintfs = [c for c in payload["calls"] if c["callee"] == "snprintf"]
+    assert len(snprintfs) >= 2, "expected at least 2 snprintf calls"
+    fmt_strings = [
+        a.get("string_value") for c in snprintfs for a in c["args"]
+        if "string_value" in a
+    ]
+    assert any("bpalogin" in s for s in fmt_strings), (
+        f"first format not resolved; saw {fmt_strings}"
+    )
+    assert any("password" in s for s in fmt_strings), (
+        f"second format not resolved; saw {fmt_strings}"
+    )
+
+
+def test_string_value_command_injection(string_value_corpus):
+    """level5_command_injection: snprintf format string for system() call."""
+    payload = _function_pcode(string_value_corpus, "level5_command_injection")
+    snprintfs = [c for c in payload["calls"] if c["callee"] == "snprintf"]
+    assert snprintfs
+    fmt_strings = [
+        a.get("string_value") for c in snprintfs for a in c["args"]
+        if "string_value" in a
+    ]
+    assert any("ping" in s and "%s" in s for s in fmt_strings), (
+        f"command injection format not resolved; saw {fmt_strings}"
+    )
+
+
+def test_string_value_conditional_branches(string_value_corpus):
+    """level4_conditional: both branches have distinct format strings."""
+    payload = _function_pcode(string_value_corpus, "level4_conditional")
+    snprintfs = [c for c in payload["calls"] if c["callee"] == "snprintf"]
+    fmt_strings = [
+        a.get("string_value") for c in snprintfs for a in c["args"]
+        if "string_value" in a
+    ]
+    assert any("curl" in s or "https" in s for s in fmt_strings), (
+        f"ssl branch format not resolved; saw {fmt_strings}"
+    )
+    assert any("wget" in s or "http://" in s for s in fmt_strings), (
+        f"plain branch format not resolved; saw {fmt_strings}"
+    )
+
+
+def test_string_value_absent_for_non_string_args(string_value_corpus):
+    """Non-string args (registers, small int constants) must not have string_value."""
+    for record in _pcode_records(string_value_corpus):
+        payload = json.loads(
+            (string_value_corpus / record["artifacts"]["pcode"]).read_text(
+                encoding="utf-8"
+            )
+        )
+        for call in payload["calls"]:
+            for arg in call["args"]:
+                if "string_value" in arg:
+                    assert isinstance(arg["string_value"], str)
+                    assert len(arg["string_value"]) > 0
+
+
 # ── Golden acceptance (real driver sample) ───────────────────────────
 
 

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Generator
 from pathlib import Path
+
+_log = logging.getLogger(__name__)
 
 import click
 
@@ -142,16 +145,24 @@ def write_indexes_and_manifest(
         "counts": counts,
     }
 
-    callgraph = {
-        record["address"]: {
+    callgraph: dict[str, dict] = {}
+    for record in records:
+        addr = record["address"]
+        if addr in callgraph:
+            _log.warning(
+                "callgraph: duplicate address %s — %s skipped, keeping %s",
+                addr,
+                record["name"],
+                callgraph[addr]["name"],
+            )
+            continue
+        callgraph[addr] = {
             "name": record["name"],
             "address": record["address"],
             "calls": record["calls"],
             "called_by": record["called_by"],
             "address_taken": record.get("address_taken", False),
         }
-        for record in records
-    }
     xrefs = [ref for record in records for ref in record["references"]]
     xrefs.extend(_extract_unowned_references(program, xrefs))
 

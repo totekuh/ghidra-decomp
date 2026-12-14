@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+_log = logging.getLogger(__name__)
 
 
 def build_wrapper_entries(
@@ -39,6 +42,12 @@ def build_wrapper_entries(
                 inner_chain = info["chain"]
 
                 size_info = _resolve_call_args(current_args, wrapper_spec)
+                if size_info is None:
+                    _log.debug(
+                        "wrapper arg mismatch for %s via %s, skipping",
+                        callee,
+                        current_callee,
+                    )
                 if size_info is not None and inner_chain:
                     final_allocator = inner_chain[-1]
                     if final_allocator in allocators:

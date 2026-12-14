@@ -68,9 +68,13 @@ def _extract_basic_blocks(program, func) -> list[dict]:
                 }
             )
         return blocks
-    except Exception:
-        logger.warning("failed to extract basic blocks", exc_info=True)
-        return []
+    except ImportError:
+        raise
+    except Exception:  # noqa: BLE001
+        raise RuntimeError(
+            f"basic block extraction failed for {func.getName()} "
+            f"at {func.getEntryPoint()}"
+        ) from None
 
 
 def _extract_function_references(program, func) -> tuple[list[dict], list[dict]]:

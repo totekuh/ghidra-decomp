@@ -107,8 +107,15 @@ def is_parseable(source: str) -> bool:
 
 
 def apply_edits(source: str, edits: list[tuple[int, int, str]]) -> str:
-    sorted_edits = sorted(edits, key=lambda e: e[0], reverse=True)
+    sorted_edits = sorted(edits, key=lambda e: (e[0], -(e[1] - e[0])))
+    filtered: list[tuple[int, int, str]] = []
     for start, end, replacement in sorted_edits:
+        if any(
+            s <= start and end <= e and (s, e) != (start, end) for s, e, _ in filtered
+        ):
+            continue
+        filtered.append((start, end, replacement))
+    for start, end, replacement in reversed(filtered):
         source = source[:start] + replacement + source[end:]
     return source
 

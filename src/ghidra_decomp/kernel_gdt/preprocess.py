@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import subprocess
 from pathlib import Path
 
 import click
+
+_log = logging.getLogger(__name__)
 
 from .constants import ARCH_DEFINES, COMPAT_SHIM, KernelGdtError
 
@@ -107,7 +110,10 @@ def preprocess_headers(
 
     parts = [result.stdout]
 
-    for subdir, headers in sorted((tree_groups or {}).items()):
+    sorted_groups = sorted((tree_groups or {}).items())
+    total_groups = len(sorted_groups)
+    failed_groups = 0
+    for subdir, headers in sorted_groups:
         group_lines = [preamble, ""] if preamble else []
         for h in headers:
             group_lines.append(f'#include "{h}"')
@@ -118,6 +124,7 @@ def preprocess_headers(
             kernel_src, arch, group_amalgamation, amalgamation_path, compat_path
         )
         if group_result.returncode != 0:
+            failed_groups += 1
             stderr_snippet = (
                 group_result.stderr.strip()[-200:] if group_result.stderr else ""
             )
@@ -128,6 +135,12 @@ def preprocess_headers(
             )
             continue
         parts.append(group_result.stdout)
+
+    if total_groups > 0 and failed_groups > total_groups // 2:
+        raise KernelGdtError(
+            f"{failed_groups}/{total_groups} tree groups failed preprocessing "
+            "— GDT would be severely incomplete"
+        )
 
     combined = "\n".join(parts)
     cleaned = _strip_function_bodies(combined)
@@ -168,7 +181,13 @@ def _strip_function_bodies(text: str) -> str:
                     out.append(ch)
             depth += 1
         elif ch == "}":
-            depth -= 1
+            if depth <= 0:
+                _log.warning(
+                    "brace depth underflow at position %d in preprocessed output", i
+                )
+                depth = 0
+            else:
+                depth -= 1
             if depth == 0:
                 if in_struct:
                     out.append(ch)
@@ -215,7 +234,13 @@ def _strip_non_type_statements(text: str) -> str:
         if ch == "{":
             brace_depth += 1
         elif ch == "}":
-            brace_depth -= 1
+            if brace_depth <= 0:
+                _log.warning(
+                    "brace depth underflow at position %d in preprocessed output", i
+                )
+                brace_depth = 0
+            else:
+                brace_depth -= 1
             if brace_depth == 0:
                 close_semi = text.find(";", i)
                 if close_semi == -1:

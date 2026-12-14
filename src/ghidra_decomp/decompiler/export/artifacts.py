@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -93,6 +94,18 @@ def write_function_artifacts(
             reused_pcode = reused["artifacts"].get("pcode")
             if reused_pcode is not None:
                 shutil.copyfile(resume_source / reused_pcode, pcode_path)
+                if pcode_path.is_file():
+                    try:
+                        reused_pcode_payload = json.loads(
+                            pcode_path.read_text(encoding="utf-8")
+                        )
+                        pcode_calls = reused_pcode_payload.get("calls", [])
+                        if pcode_calls:
+                            for pc in pcode_calls:
+                                pc["_function_name"] = name
+                            all_pcode_calls[addr] = pcode_calls
+                    except (OSError, json.JSONDecodeError, KeyError):
+                        pass
             record = dict(reused)
             record["decompilation"] = {
                 **record["decompilation"],

@@ -446,20 +446,34 @@ def _decompile_functions(
                     results[address] = outcome
         else:
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                pending = [pool.submit(work, func) for func in functions]
+                future_to_addr = {}
+                for func in functions:
+                    f = pool.submit(work, func)
+                    future_to_addr[f] = func.getEntryPoint().toString()
                 with click.progressbar(
-                    length=len(pending), label="Decompiling", show_pos=True
+                    length=len(future_to_addr), label="Decompiling", show_pos=True
                 ) as bar:
-                    for future in as_completed(pending):
+                    for future in as_completed(future_to_addr):
                         try:
                             address, outcome = future.result()
-                        except Exception:
+                        except Exception as exc:
+                            address = future_to_addr[future]
                             logger.warning(
-                                "worker future raised unexpectedly",
+                                "worker future raised for %s",
+                                address,
                                 exc_info=True,
                             )
-                            bar.update(1)
-                            continue
+                            outcome = (
+                                STATUS_FAILED,
+                                f"worker exception: {exc}",
+                                "",
+                                [],
+                                None,
+                                None,
+                                None,
+                                [],
+                                None,
+                            )
                         results[address] = outcome
                         bar.update(1)
     finally:

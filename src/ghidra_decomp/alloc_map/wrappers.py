@@ -154,6 +154,7 @@ def _find_alloc_call_op(ops_raw: list, call_seq: int) -> Any:
 # the common shape (branch around two wrappers, like dnsmasq's opt_malloc);
 # the bound just keeps sprawling alloc-heavy functions out of detection.
 _MAX_WRAPPER_CALLS = 4
+_MAX_FIXPOINT_ITERATIONS = 10_000
 
 
 def _output_is_stored(output_vn, ops_raw: list, call_seq: int) -> bool:
@@ -166,8 +167,15 @@ def _output_is_stored(output_vn, ops_raw: list, call_seq: int) -> bool:
         return False
     traced: set[tuple] = {out_key}
     changed = True
+    iterations = 0
     while changed:
         changed = False
+        iterations += 1
+        if iterations > _MAX_FIXPOINT_ITERATIONS:
+            logger.warning(
+                "store check fixpoint exceeded %d iterations", _MAX_FIXPOINT_ITERATIONS
+            )
+            break
         for op in ops_raw:
             try:
                 seq = op.getSeqnum().getTime()
@@ -218,8 +226,16 @@ def _output_is_returned(output_vn, ops_raw: list, call_seq: int) -> bool:
         return False
     traced: set[tuple] = {out_key}
     changed = True
+    iterations = 0
     while changed:
         changed = False
+        iterations += 1
+        if iterations > _MAX_FIXPOINT_ITERATIONS:
+            logger.warning(
+                "return check fixpoint exceeded %d iterations",
+                _MAX_FIXPOINT_ITERATIONS,
+            )
+            break
         for op in ops_raw:
             try:
                 seq = op.getSeqnum().getTime()

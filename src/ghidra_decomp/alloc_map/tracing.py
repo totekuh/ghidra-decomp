@@ -215,7 +215,7 @@ def _classify_store(
 
     # Fallback: some other computed address
     return {
-        "kind": "array",
+        "kind": "unknown",
         "base_type": None,
         "field_offset": None,
         "field_name": None,

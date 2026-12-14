@@ -213,17 +213,11 @@ def _apply_pdb(program, pdb_path: Path) -> None:
         from ghidra.app.plugin.core.analysis import PdbUniversalAnalyzer
 
         PdbUniversalAnalyzer.setPdbFileOption(program, JavaFile(str(pdb_path)))
-    except (ImportError, AttributeError):
-        logger.warning(
-            "PdbUniversalAnalyzer API not available, using file copy fallback",
-            exc_info=True,
-        )
-        import shutil as _shutil
-
-        snapshot_dir = Path(program.getExecutablePath()).parent
-        target = snapshot_dir / pdb_path.name
-        if not target.exists():
-            _shutil.copy2(pdb_path, target)
+    except (ImportError, AttributeError) as err:
+        raise RuntimeError(
+            "PDB analysis requested but PdbUniversalAnalyzer API is not available "
+            "in this Ghidra version"
+        ) from err
 
 
 def _default_pdb_cache() -> Path:

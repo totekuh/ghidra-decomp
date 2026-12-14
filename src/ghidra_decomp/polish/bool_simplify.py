@@ -7,6 +7,15 @@ from .prelude import is_zero
 
 _OPPOSITE_OP = {"!=": "==", "==": "!="}
 
+_NEEDS_PARENS_FOR_NOT = frozenset(
+    {
+        "binary_expression",
+        "conditional_expression",
+        "assignment_expression",
+        "comma_expression",
+    }
+)
+
 
 _is_zero = is_zero
 
@@ -84,13 +93,23 @@ def _collect_simplifications(node) -> list[tuple[int, int, str]]:
                     if op == "!=":
                         edits.append((node.start_byte, node.end_byte, other))
                     elif op == "==":
-                        edits.append((node.start_byte, node.end_byte, f"!{other}"))
+                        neg = (
+                            f"!({other})"
+                            if left.type in _NEEDS_PARENS_FOR_NOT
+                            else f"!{other}"
+                        )
+                        edits.append((node.start_byte, node.end_byte, neg))
                 elif _is_zero(left):
                     other = node_text(right)
                     if op == "!=":
                         edits.append((node.start_byte, node.end_byte, other))
                     elif op == "==":
-                        edits.append((node.start_byte, node.end_byte, f"!{other}"))
+                        neg = (
+                            f"!({other})"
+                            if right.type in _NEEDS_PARENS_FOR_NOT
+                            else f"!{other}"
+                        )
+                        edits.append((node.start_byte, node.end_byte, neg))
 
     if node.type == "unary_expression":
         op = node.child(0)

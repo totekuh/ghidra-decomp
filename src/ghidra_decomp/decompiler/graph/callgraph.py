@@ -89,13 +89,15 @@ def find_all_paths(
     if source == dest:
         return [[source]]
     paths: list[list[str]] = []
-    path_set = {source}
     depth_warned = False
 
-    def dfs(current: str, path: list[str]) -> None:
-        nonlocal depth_warned
+    stack: list[tuple[str, list[str], set[str]]] = [
+        (source, [source], {source}),
+    ]
+    while stack:
         if len(paths) >= max_results:
-            return
+            break
+        current, path, visited = stack.pop()
         if len(path) > max_depth:
             if not depth_warned:
                 logger.warning(
@@ -106,20 +108,15 @@ def find_all_paths(
                     dest,
                 )
                 depth_warned = True
-            return
+            continue
         for neighbor in callgraph_successors(callgraph, current):
             if len(paths) >= max_results:
-                return
+                break
             if neighbor == dest:
                 paths.append([*path, neighbor])
-            elif neighbor not in path_set:
-                path_set.add(neighbor)
-                path.append(neighbor)
-                dfs(neighbor, path)
-                path.pop()
-                path_set.discard(neighbor)
-
-    dfs(source, [source])
+            elif neighbor not in visited:
+                new_visited = visited | {neighbor}
+                stack.append((neighbor, [*path, neighbor], new_visited))
     if len(paths) >= max_results:
         logger.warning(
             "find_all_paths: max_results=%d reached between %s and %s; "

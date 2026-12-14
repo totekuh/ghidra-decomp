@@ -72,6 +72,12 @@ def load_resume_index(
         manifest = json.loads((previous / "manifest.json").read_text(encoding="utf-8"))
         records = json.loads((previous / "functions.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
+        import click
+
+        click.echo(
+            "Warning: corrupt or unreadable resume index, starting fresh export",
+            err=True,
+        )
         logger.debug("failed to load resume index from previous run", exc_info=True)
         return {}
     if not isinstance(manifest, dict) or not isinstance(records, list):

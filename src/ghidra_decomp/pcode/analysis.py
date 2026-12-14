@@ -22,6 +22,7 @@ from .varnodes import (
 )
 
 _CALL_OPS = CALL_OPS
+_fm_warned = False
 
 
 def _varnode_map(
@@ -89,9 +90,15 @@ def _blocks(high_function, time_to_seq: dict[int, int]) -> list[dict[str, Any]]:
     def block_index(block, position=None) -> int:
         try:
             return int(block.getIndex())
-        except Exception:  # noqa: BLE001
-            _log.warning("failed to get block index", exc_info=True)
-            return position if position is not None else -1
+        except Exception:
+            if position is not None:
+                _log.warning(
+                    "failed to get block index at position %d, using position",
+                    position,
+                    exc_info=True,
+                )
+                return int(position)
+            raise
 
     serialized: list[dict[str, Any]] = []
     adjacency: dict[int, list[int]] = {}
@@ -167,8 +174,12 @@ def _find_back_edges(adjacency: dict[int, list[int]]) -> list[tuple[int, int]]:
 
 def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
     """Pre-resolve each CALL/CALLIND: callee plus positional argument varnodes."""
+    global _fm_warned
     function_manager = getattr(program, "getFunctionManager", None)
     fm = function_manager() if function_manager is not None else None
+    if fm is None and not _fm_warned:
+        _log.warning("FunctionManager unavailable — callee names will not be resolved")
+        _fm_warned = True
     out: list[dict[str, Any]] = []
     for seq, op in enumerate(ops):
         mnemonic = str(op.getMnemonic())
@@ -177,6 +188,8 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
         inputs = _op_inputs(op)
         seqnum = op.getSeqnum()
         call_site = str(seqnum.getTarget().toString()) if seqnum else None
+        if call_site is None:
+            continue
         callee_name: str | None = None
         callee_addr: str | None = None
         callee_no_return = False
@@ -425,7 +438,12 @@ def _extract_table_base(load_op, program) -> tuple[int, int] | None:
                     continue
                 return candidate, ptr_size
 
-    if mnemonic == "PTRSUB" and len(sub_inputs) >= 2 and sub_inputs[1].isConstant():
+    if (
+        mnemonic == "PTRSUB"
+        and len(sub_inputs) >= 2
+        and sub_inputs[1] is not None
+        and sub_inputs[1].isConstant()
+    ):
         return int(sub_inputs[1].getOffset()), ptr_size
 
     return None
@@ -448,7 +466,7 @@ def _scan_table_entries(
             _log.warning(
                 "failed to create address from offset %#x", offset, exc_info=True
             )
-            break
+            continue
         value = _read_unsigned(mem, addr, stride)
         if value is None or value == 0:
             consecutive_gaps += 1

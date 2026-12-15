@@ -605,7 +605,9 @@ def test_cli_build_kernel_gdt_forwards_config(fake_kernel_tree: Path, tmp_path: 
                 str(config),
             ],
         )
-    assert result.exit_code == 0, f"CLI failed with exit code {result.exit_code}: {result.output}"
+    assert result.exit_code == 0, (
+        f"CLI failed with exit code {result.exit_code}: {result.output}"
+    )
 
 
 # ── Orchestrator (mocked stages) ─────────────────────────────────────

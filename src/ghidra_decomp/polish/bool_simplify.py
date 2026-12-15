@@ -130,12 +130,19 @@ def _collect_simplifications(node) -> list[tuple[int, int, str]]:
                         if inner_arg is not None:
                             if _is_boolean_context(node):
                                 edits.append(
-                                    (node.start_byte, node.end_byte, node_text(inner_arg))
+                                    (
+                                        node.start_byte,
+                                        node.end_byte,
+                                        node_text(inner_arg),
+                                    )
                                 )
                             else:
                                 edits.append(
-                                    (node.start_byte, node.end_byte,
-                                     f"({node_text(inner_arg)}) != 0")
+                                    (
+                                        node.start_byte,
+                                        node.end_byte,
+                                        f"({node_text(inner_arg)}) != 0",
+                                    )
                                 )
 
                 elif inner.type == "binary_expression":

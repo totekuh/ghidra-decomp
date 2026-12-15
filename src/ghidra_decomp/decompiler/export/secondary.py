@@ -72,13 +72,10 @@ def _run_semgrep(config: str, corpus: Path, destination: Path) -> dict:
             "semgrep is not installed. Install it with: pip install semgrep"
         ) from e
     except subprocess.TimeoutExpired as e:
-        raise click.ClickException(
-            "semgrep timed out after 300s"
-        ) from e
+        raise click.ClickException("semgrep timed out after 300s") from e
     if result.returncode not in (0, 1) and not destination.is_file():
         raise click.ClickException(
-            f"semgrep failed (exit {result.returncode}):\n"
-            f"{result.stderr.strip()}"
+            f"semgrep failed (exit {result.returncode}):\n{result.stderr.strip()}"
         )
     if not destination.is_file():
         raise click.ClickException(

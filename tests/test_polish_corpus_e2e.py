@@ -233,7 +233,9 @@ class TestPolishedCorpus:
         polished_code = _read_pseudocode(p_output, p_records["return_simple_test"])
         if polished_code == raw_code:
             pytest.skip("polish made no changes to return_simple_test on this arch")
-        assert polished_code != raw_code, "polish should have transformed return_simple_test"
+        assert polished_code != raw_code, (
+            "polish should have transformed return_simple_test"
+        )
 
     def test_ternary_synthesis_fired(self, polish_corpus, raw_corpus):
         """ternary_test: raw has if/else; polished has ternary ? operator."""

@@ -132,7 +132,9 @@ def symbol_server_url(info: RsdsInfo) -> str:
 
 def pdb_cache_path(info: RsdsInfo, cache_dir: Path) -> Path:
     """Canonical local path for a cached PDB."""
-    return cache_dir / "pdb" / info.pdb_name / f"{info.guid}{info.age:X}" / info.pdb_name
+    return (
+        cache_dir / "pdb" / info.pdb_name / f"{info.guid}{info.age:X}" / info.pdb_name
+    )
 
 
 def fetch_pdb(info: RsdsInfo, cache_dir: Path) -> Path | None:
@@ -148,9 +150,7 @@ def fetch_pdb(info: RsdsInfo, cache_dir: Path) -> Path | None:
     pdb_bytes = _download(url)
     if pdb_bytes is None:
         compressed_name = info.pdb_name[:-1] + "_"
-        compressed_url = (
-            f"{_SYMBOL_SERVER}/{info.pdb_name}/{info.guid}{info.age:X}/{compressed_name}"
-        )
+        compressed_url = f"{_SYMBOL_SERVER}/{info.pdb_name}/{info.guid}{info.age:X}/{compressed_name}"
         cab_bytes = _download(compressed_url)
         if cab_bytes is None:
             return None

@@ -180,7 +180,7 @@ _MAX_WRAPPER_CALLS = 4
 _MAX_FIXPOINT_ITERATIONS = 10_000
 
 
-def _output_is_stored(output_vn, ops_raw: list, call_seq: int) -> bool:
+def _output_is_stored(output_vn, ops_raw: list) -> bool:
     """Check if a CALL output reaches a STORE op (not just forwarded/returned)."""
     if output_vn is None:
         return False
@@ -201,13 +201,6 @@ def _output_is_stored(output_vn, ops_raw: list, call_seq: int) -> bool:
             )
             break
         for op in ops_raw:
-            try:
-                seq = op.getSeqnum().getTime()
-            except Exception:
-                logger.warning("failed to get op seqnum in store check", exc_info=True)
-                continue
-            if seq <= call_seq:
-                continue
             mnemonic = str(op.getMnemonic())
             inputs = op_inputs(op)
             matched = False
@@ -240,7 +233,7 @@ def _output_is_stored(output_vn, ops_raw: list, call_seq: int) -> bool:
     return False
 
 
-def _output_is_returned(output_vn, ops_raw: list, call_seq: int) -> bool:
+def _output_is_returned(output_vn, ops_raw: list) -> bool:
     """Check if a CALL output reaches a RETURN op or a return register."""
     if output_vn is None:
         return False
@@ -262,13 +255,6 @@ def _output_is_returned(output_vn, ops_raw: list, call_seq: int) -> bool:
             )
             break
         for op in ops_raw:
-            try:
-                seq = op.getSeqnum().getTime()
-            except Exception:
-                logger.warning("failed to get op seqnum in return check", exc_info=True)
-                continue
-            if seq <= call_seq:
-                continue
             mnemonic = str(op.getMnemonic())
             inputs = op_inputs(op)
             matched = False
@@ -327,7 +313,9 @@ def build_wrapper_candidate_from_ops(
         try:
             call_seq = op.getSeqnum().getTime()
         except Exception:
-            logger.warning("failed to get seqnum for CALL op in wrapper detection", exc_info=True)
+            logger.warning(
+                "failed to get seqnum for CALL op in wrapper detection", exc_info=True
+            )
             continue
         callee_name, callee_addr = _resolve_callee(op, program, fm)
         if callee_name is None:
@@ -339,11 +327,11 @@ def build_wrapper_candidate_from_ops(
         return None
 
     calls: list[dict[str, Any]] = []
-    for seq, op, callee_name, _callee_addr in call_ops:
+    for _seq, op, callee_name, _callee_addr in call_ops:
         output_vn = op.getOutput()
-        if not _output_is_returned(output_vn, ops_raw, seq):
+        if not _output_is_returned(output_vn, ops_raw):
             continue
-        if _output_is_stored(output_vn, ops_raw, seq):
+        if _output_is_stored(output_vn, ops_raw):
             continue
 
         call_inputs = op_inputs(op)

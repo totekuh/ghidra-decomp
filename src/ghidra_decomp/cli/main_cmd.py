@@ -540,7 +540,9 @@ def main(
 
         manifest_path = output / "manifest.json"
         if manifest_path.exists():
-            _counts = json.loads(manifest_path.read_text(encoding="utf-8")).get("counts", {})
+            _counts = json.loads(manifest_path.read_text(encoding="utf-8")).get(
+                "counts", {}
+            )
             if _counts.get("failed", 0) > 0:
                 sys.exit(2)
     except Exception as exc:

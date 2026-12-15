@@ -120,7 +120,9 @@ def write_function_artifacts(
                     except (OSError, json.JSONDecodeError, KeyError):
                         logger.warning(
                             "failed to read pcode sidecar for reused function %s at %s",
-                            name, addr, exc_info=True,
+                            name,
+                            addr,
+                            exc_info=True,
                         )
             record = dict(reused)
             record["decompilation"] = {

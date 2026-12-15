@@ -8,7 +8,11 @@ from .prelude import get_indent
 
 def _needs_parens_for_and(node) -> bool:
     """Check if a condition node needs parentheses when joined with &&."""
-    if node.type in ("conditional_expression", "assignment_expression", "comma_expression"):
+    if node.type in (
+        "conditional_expression",
+        "assignment_expression",
+        "comma_expression",
+    ):
         return True
     if node.type == "binary_expression":
         for child in node.children:

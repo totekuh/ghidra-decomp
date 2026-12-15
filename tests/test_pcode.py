@@ -1245,8 +1245,10 @@ def test_read_unsigned_reads_bytes_individually():
     from ghidra_decomp.pcode.analysis import _read_unsigned
 
     memory = FakeMemory({"00120000": (0xDEADBEEF, 4)}, writable=False)
+
     def broken_getBytes(*args, **kwargs):
         raise RuntimeError("getBytes should not be called")
+
     memory.getBytes = broken_getBytes
     addr = _FakeAddress("00120000")
     value = _read_unsigned(memory, addr, 4)

@@ -117,7 +117,9 @@ def apply_edits(source: str, edits: list[tuple[int, int, str]]) -> str:
         filtered.append((start, end, replacement))
     source_bytes = source.encode("utf-8")
     for start, end, replacement in reversed(filtered):
-        source_bytes = source_bytes[:start] + replacement.encode("utf-8") + source_bytes[end:]
+        source_bytes = (
+            source_bytes[:start] + replacement.encode("utf-8") + source_bytes[end:]
+        )
     return source_bytes.decode("utf-8")
 
 

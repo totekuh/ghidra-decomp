@@ -242,5 +242,5 @@ def _high_name(high) -> str:
     if symbol is not None:
         name = symbol.getName()
         if name and name != "UNNAMED":
-            return name
-    return high.getName()
+            return str(name)
+    return str(high.getName())

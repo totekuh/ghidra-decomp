@@ -265,8 +265,10 @@ def test_architecture_function_artifacts_and_assembly(architecture_corpus):
         # These fixtures define no thunks, so the block must be absent for all
         # of them rather than merely falsy.
         assert function["is_thunk"] is False
+        assert isinstance(function["has_no_return"], bool)
         assert function["thunk"] is None
         assert function["body_ranges"]
+        assert isinstance(function.get("basic_blocks"), list)
         artifacts = function["artifacts"]
         for path_key, hash_key in (
             ("pseudocode", "pseudocode_sha256"),
@@ -280,7 +282,8 @@ def test_architecture_function_artifacts_and_assembly(architecture_corpus):
         assembly = _contained_path(output, artifacts["assembly"])
         lines = assembly.read_text(encoding="utf-8").splitlines()
         matches = [ASSEMBLY_LINE.fullmatch(line) for line in lines]
-        assert lines and all(matches)
+        assert lines
+        assert all(matches)
         instruction_bytes = sum(
             len(match.group("bytes").split()) for match in matches if match is not None
         )
@@ -313,6 +316,12 @@ def test_architecture_function_artifacts_and_assembly(architecture_corpus):
         assert instruction_index == len(instructions)
         if binary.name == "multiarch_riscv64":
             assert {length for _, length in instructions} == {2, 4}
+
+        assert function["instruction_count"] == len(instructions)
+        sim_hash = function["similarity_hash"]
+        assert isinstance(sim_hash, str)
+        assert len(sim_hash) == 16
+        assert all(c in "0123456789abcdef" for c in sim_hash)
 
         sidecar = load_json(output, artifacts["sidecar"])
         expected = json.loads(json.dumps(function))

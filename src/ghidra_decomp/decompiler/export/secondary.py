@@ -62,12 +62,21 @@ def _run_semgrep(config: str, corpus: Path, destination: Path) -> dict:
         str(corpus / "functions"),
     ]
     click.echo(f"Scanning pseudocode with semgrep --config {config}")
+    destination.unlink(missing_ok=True)
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603
+        result = subprocess.run(  # noqa: S603
+            command, capture_output=True, text=True, check=False, timeout=300
+        )
     except FileNotFoundError as e:
         raise click.ClickException(
             "semgrep is not installed. Install it with: pip install semgrep"
         ) from e
+    except subprocess.TimeoutExpired as e:
+        raise click.ClickException("semgrep timed out after 300s") from e
+    if result.returncode not in (0, 1) and not destination.is_file():
+        raise click.ClickException(
+            f"semgrep failed (exit {result.returncode}):\n{result.stderr.strip()}"
+        )
     if not destination.is_file():
         raise click.ClickException(
             f"semgrep produced no SARIF output (exit {result.returncode}):\n"

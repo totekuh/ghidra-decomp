@@ -8,6 +8,19 @@ from ._parser import apply_edits, braces_balanced, node_text, parse
 from .prelude import get_indent, line_byte_range, negate_condition
 
 
+def _has_continue(node) -> bool:
+    """Check for continue_statement, not descending into nested loops."""
+    stack = list(node.children)
+    while stack:
+        n = stack.pop()
+        if n.type == "continue_statement":
+            return True
+        if n.type in ("while_statement", "for_statement", "do_statement"):
+            continue
+        stack.extend(n.children)
+    return False
+
+
 def _is_simple_assignment(node: ts.Node) -> tuple[str, ts.Node] | None:
     """If node is `var = expr;`, return (var_name, assignment_expression)."""
     if node.type != "expression_statement":
@@ -42,7 +55,7 @@ def _var_assigned_in_body(body, var_name: str, exclude_last: bool) -> bool:
     return False
 
 
-def _last_expression_statement(body):
+def _last_expression_statement(body) -> ts.Node | None:
     """Return last expression_statement in a compound_statement, or None."""
     for child in reversed(body.named_children):
         if child.type in ("{", "}"):
@@ -53,7 +66,7 @@ def _last_expression_statement(body):
     return None
 
 
-def _preceding_sibling(node):
+def _preceding_sibling(node) -> ts.Node | None:
     """Get the named sibling immediately before this node in the parent."""
     parent = node.parent
     if parent is None:
@@ -68,19 +81,22 @@ def _preceding_sibling(node):
 
 def _body_without_last_stmt(body, last_stmt, source: str) -> str:
     """Return body text with the last statement removed."""
-    body_text = node_text(body)
+    body_bytes: bytes = body.text
     last_start = last_stmt.start_byte - body.start_byte
     last_end = last_stmt.end_byte - body.start_byte
-    while last_end < len(body_text) and body_text[last_end] in (" ", "\t"):
+    while last_end < len(body_bytes) and body_bytes[last_end : last_end + 1] in (
+        b" ",
+        b"\t",
+    ):
         last_end += 1
-    if last_end < len(body_text) and body_text[last_end] == "\n":
+    if last_end < len(body_bytes) and body_bytes[last_end : last_end + 1] == b"\n":
         last_end += 1
-    while last_start > 0 and body_text[last_start - 1] in (" ", "\t"):
+    while last_start > 0 and body_bytes[last_start - 1 : last_start] in (b" ", b"\t"):
         last_start -= 1
-    if last_start > 0 and body_text[last_start - 1] == "\n":
+    if last_start > 0 and body_bytes[last_start - 1 : last_start] == b"\n":
         last_start -= 1
         last_start += 1
-    return body_text[:last_start] + body_text[last_end:]
+    return (body_bytes[:last_start] + body_bytes[last_end:]).decode("utf-8")
 
 
 def _while_to_for(c_code: str) -> str:
@@ -127,6 +143,9 @@ def _while_to_for(c_code: str) -> str:
                 continue
 
             if _var_assigned_in_body(loop_body, var_name, exclude_last=True):
+                continue
+
+            if _has_continue(loop_body):
                 continue
 
             cond_inner: ts.Node = (

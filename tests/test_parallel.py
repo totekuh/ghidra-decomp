@@ -100,7 +100,7 @@ def test_an_empty_result_is_a_fallback_not_a_failure():
     assert c_code == ""
 
 
-def test_a_declined_function_is_a_fallback():
+def test_a_declined_function_is_a_failure():
     decomp = SimpleNamespace(
         decompileFunction=lambda func, timeout, monitor: _result(
             completed=False, error="Low-level Error: unsupported"
@@ -109,7 +109,7 @@ def test_a_declined_function_is_a_fallback():
 
     status, error, *_ = _decompile_one(decomp, None, _function("1000"), 30)
 
-    assert status == STATUS_FALLBACK
+    assert status == STATUS_FAILED
     assert "unsupported" in error
 
 
@@ -363,5 +363,5 @@ def test_a_declined_function_still_reports_the_locals_it_produced():
 
     status, _, _, locals_, *_ = _decompile_one(decomp, None, _function("1000"), 30)
 
-    assert status == STATUS_FALLBACK
+    assert status == STATUS_FAILED
     assert [item["name"] for item in locals_] == ["uVar1"]

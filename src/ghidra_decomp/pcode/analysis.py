@@ -22,6 +22,7 @@ from .varnodes import (
 )
 
 _CALL_OPS = CALL_OPS
+_fm_warned = False
 
 
 def _varnode_map(
@@ -89,9 +90,15 @@ def _blocks(high_function, time_to_seq: dict[int, int]) -> list[dict[str, Any]]:
     def block_index(block, position=None) -> int:
         try:
             return int(block.getIndex())
-        except Exception:  # noqa: BLE001
-            _log.warning("failed to get block index", exc_info=True)
-            return position if position is not None else -1
+        except Exception:
+            if position is not None:
+                _log.warning(
+                    "failed to get block index at position %d, using position",
+                    position,
+                    exc_info=True,
+                )
+                return int(position)
+            raise
 
     serialized: list[dict[str, Any]] = []
     adjacency: dict[int, list[int]] = {}
@@ -100,7 +107,10 @@ def _blocks(high_function, time_to_seq: dict[int, int]) -> list[dict[str, Any]]:
         pred = [block_index(block.getIn(i)) for i in range(block.getInSize())]
         ops_seq = []
         for op in list(block.getIterator()):
-            seq = time_to_seq.get(op.getSeqnum().getTime())
+            seqnum = op.getSeqnum()
+            if seqnum is None:
+                continue
+            seq = time_to_seq.get(seqnum.getTime())
             if seq is not None:
                 ops_seq.append(seq)
         idx = block_index(block, position)
@@ -164,16 +174,25 @@ def _find_back_edges(adjacency: dict[int, list[int]]) -> list[tuple[int, int]]:
 
 def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
     """Pre-resolve each CALL/CALLIND: callee plus positional argument varnodes."""
+    global _fm_warned
     function_manager = getattr(program, "getFunctionManager", None)
     fm = function_manager() if function_manager is not None else None
+    if fm is None and not _fm_warned:
+        _log.warning("FunctionManager unavailable — callee names will not be resolved")
+        _fm_warned = True
     out: list[dict[str, Any]] = []
     for seq, op in enumerate(ops):
         mnemonic = str(op.getMnemonic())
         if mnemonic not in _CALL_OPS:
             continue
         inputs = _op_inputs(op)
+        seqnum = op.getSeqnum()
+        call_site = str(seqnum.getTarget().toString()) if seqnum else None
+        if call_site is None:
+            continue
         callee_name: str | None = None
         callee_addr: str | None = None
+        callee_no_return = False
         if inputs and mnemonic in _CALL_OPS:
             target = inputs[0]
             try:
@@ -185,11 +204,21 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
                         func = fm.getFunctionContaining(addr)
                     if func is not None:
                         callee_name = func.getName()
+                        callee_no_return = bool(func.hasNoReturn())
             except Exception:  # noqa: BLE001
                 _log.warning(
                     "failed to resolve callee address for CALL op", exc_info=True
                 )
-        args = [_varnode_ref(vn, namer) for vn in inputs[1:]]
+        args: list[dict[str, Any]] = [
+            _varnode_ref(vn, namer) if vn is not None else {"null": True, "size": 0}
+            for vn in inputs[1:]
+        ]
+        for i, vn in enumerate(inputs[1:]):
+            if vn is None:
+                continue
+            str_val = _resolve_string_arg(vn, program)
+            if str_val is not None:
+                args[i]["string_value"] = str_val
         arg_types: list[str | None] = []
         for vn in inputs[1:]:
             if vn is None or vn.isConstant():
@@ -212,9 +241,11 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
         out.append(
             {
                 "seq": seq,
+                "call_site": call_site,
                 "op": mnemonic,
                 "callee": callee_name,
                 "callee_addr": callee_addr,
+                "has_no_return": callee_no_return,
                 "args": args,
                 "arg_types": arg_types,
                 "return_type": return_type,
@@ -223,12 +254,113 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
     return out
 
 
+_MAX_WALK_DEPTH = 16
 _MAX_TABLE_ENTRIES = 256
 _MAX_NULL_GAP = 2
 _TRANSPARENT_OPS = frozenset({"CAST", "COPY", "INT_ZEXT", "INT_SEXT"})
 
 
-def _trace_to_load(varnode):
+def _resolve_string_arg(varnode, program) -> str | None:
+    """Resolve a CALL argument varnode to a string constant if possible.
+
+    Walks the def-use chain backward through CAST/COPY/INT_ZEXT/INT_SEXT to
+    find a constant address, then checks if that address points to a defined
+    string in the program listing.
+    """
+    addr_factory_fn = getattr(program, "getAddressFactory", None)
+    if addr_factory_fn is None:
+        return None
+    listing_fn = getattr(program, "getListing", None)
+    if listing_fn is None:
+        return None
+    try:
+        addr_factory = addr_factory_fn()
+        default_space = addr_factory.getDefaultAddressSpace()
+        listing = listing_fn()
+    except Exception:  # noqa: BLE001
+        _log.warning("failed to get address factory or listing", exc_info=True)
+        return None
+
+    offset = _walk_to_constant(varnode)
+    if offset is None:
+        return None
+    return _read_string_at(offset, default_space, listing)
+
+
+def _walk_to_constant(varnode) -> int | None:
+    """Walk backward through transparent ops to find a constant offset.
+
+    Also checks the high variable's scalar (Ghidra's constant propagation
+    result) as a fallback for GOT-indirected values. Follows PTRSUB(0, addr)
+    which Ghidra uses for global/rodata pointer construction.
+    """
+    current = varnode
+    seen: set[int] = set()
+    for _ in range(_MAX_WALK_DEPTH):
+        if current is None:
+            return None
+        if current.isConstant():
+            return int(current.getOffset())
+        high = current.getHigh()
+        if high is not None:
+            get_scalar = getattr(high, "getScalar", None)
+            if get_scalar is not None:
+                try:
+                    scalar = get_scalar()
+                    if scalar is not None:
+                        return int(scalar.getUnsignedValue())
+                except Exception as exc:  # noqa: BLE001
+                    _log.warning("high scalar lookup failed: %s", exc, exc_info=True)
+        defop = current.getDef()
+        if defop is None:
+            return None
+        op_id = id(defop)
+        if op_id in seen:
+            return None
+        seen.add(op_id)
+        mnemonic = str(defop.getMnemonic())
+        if mnemonic in _TRANSPARENT_OPS:
+            inputs = list(_op_inputs(defop))
+            current = inputs[0] if inputs else None
+            continue
+        if mnemonic == "PTRSUB":
+            inputs = list(_op_inputs(defop))
+            if (
+                len(inputs) >= 2
+                and inputs[0] is not None
+                and inputs[0].isConstant()
+                and int(inputs[0].getOffset()) == 0
+                and inputs[1] is not None
+            ):
+                current = inputs[1]
+                continue
+        return None
+    return None
+
+
+def _read_string_at(offset: int, default_space, listing) -> str | None:
+    """Check if an address offset points to a defined string in the listing."""
+    try:
+        addr = default_space.getAddress(offset)
+        data = listing.getDataAt(addr)
+    except Exception:  # noqa: BLE001
+        _log.warning("failed to resolve address %#x for string lookup", offset)
+        return None
+    if data is None:
+        return None
+    try:
+        value = data.getValue()
+    except Exception:  # noqa: BLE001
+        _log.warning("failed to get data value at %#x", offset)
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode("utf-8", errors="replace")
+    return None
+
+
+def _trace_to_load(varnode) -> Any:
     """Walk the def-use chain backward through CAST/COPY to find a LOAD op."""
     seen: set[int] = set()
     current = varnode
@@ -253,12 +385,14 @@ def _trace_to_load(varnode):
     return None
 
 
-def _extract_table_base(load_op) -> tuple[int, int] | None:
+def _extract_table_base(load_op, program) -> tuple[int, int] | None:
     """Extract (base_address, stride) from a LOAD's address operand.
 
-    Recognizes PTRADD(PTRSUB(0, base), index, stride) and
-    INT_ADD(base_const, scaled_index) patterns.
+    Recognizes PTRADD(PTRSUB(0, base), index, stride),
+    INT_ADD(base_const, scaled_index), and PTRSUB patterns.
     """
+    from ghidra_decomp.program_info import get_pointer_size
+
     inputs = list(_op_inputs(load_op))
     if len(inputs) < 2:
         return None
@@ -273,33 +407,58 @@ def _extract_table_base(load_op) -> tuple[int, int] | None:
     mnemonic = str(defop.getMnemonic())
     sub_inputs = list(_op_inputs(defop))
 
+    ptr_size = get_pointer_size(program)
+
     if mnemonic == "PTRADD" and len(sub_inputs) >= 3:
         base_vn = sub_inputs[0]
         stride_vn = sub_inputs[2]
-        stride = int(stride_vn.getOffset()) if stride_vn.isConstant() else 8
+        stride = int(stride_vn.getOffset()) if stride_vn.isConstant() else ptr_size
         if base_vn is not None and base_vn.isConstant():
             return int(base_vn.getOffset()), stride
         base_def = base_vn.getDef() if base_vn is not None else None
         if base_def is not None and str(base_def.getMnemonic()) == "PTRSUB":
             ptrsub_inputs = list(_op_inputs(base_def))
-            if len(ptrsub_inputs) >= 2 and ptrsub_inputs[1].isConstant():
+            if (
+                len(ptrsub_inputs) >= 2
+                and ptrsub_inputs[1] is not None
+                and ptrsub_inputs[1].isConstant()
+            ):
                 return int(ptrsub_inputs[1].getOffset()), stride
 
-    if mnemonic in ("INT_ADD", "INT_MULT") and len(sub_inputs) >= 2:
+    if mnemonic == "INT_ADD" and len(sub_inputs) >= 2:
+        mem = program.getMemory()
+        addr_factory = program.getAddressFactory()
         for vn in sub_inputs:
             if vn is not None and vn.isConstant():
-                return int(vn.getOffset()), 8
+                candidate = int(vn.getOffset())
+                try:
+                    addr = addr_factory.getAddress(f"{candidate:x}")
+                    block = mem.getBlock(addr)
+                except Exception:  # noqa: BLE001
+                    _log.debug("INT_ADD constant %#x not resolvable", candidate)
+                    continue
+                if block is None or (block.isExecute() and not block.isRead()):
+                    continue
+                return candidate, ptr_size
 
-    if mnemonic == "PTRSUB" and len(sub_inputs) >= 2 and sub_inputs[1].isConstant():
-        return int(sub_inputs[1].getOffset()), 8
+    if (
+        mnemonic == "PTRSUB"
+        and len(sub_inputs) >= 2
+        and sub_inputs[1] is not None
+        and sub_inputs[1].isConstant()
+    ):
+        return int(sub_inputs[1].getOffset()), ptr_size
 
     return None
 
 
-def _scan_table_entries(mem, fm, base_int: int, stride: int, addr_factory):
+def _scan_table_entries(
+    mem, fm, base_int: int, stride: int, addr_factory
+) -> list[tuple[str, str]]:
     """Read pointer-sized entries from a table and resolve to functions."""
     if stride <= 0 or stride > 8:
-        stride = 8
+        _log.warning("invalid table stride %d at base %#x, skipping", stride, base_int)
+        return []
     results: list[tuple[str, str]] = []
     consecutive_gaps = 0
     for i in range(_MAX_TABLE_ENTRIES):
@@ -310,7 +469,7 @@ def _scan_table_entries(mem, fm, base_int: int, stride: int, addr_factory):
             _log.warning(
                 "failed to create address from offset %#x", offset, exc_info=True
             )
-            break
+            continue
         value = _read_unsigned(mem, addr, stride)
         if value is None or value == 0:
             consecutive_gaps += 1
@@ -349,7 +508,7 @@ def _resolve_indirect_calls(ops: list, program) -> list[dict[str, Any]]:
     addr_factory_fn = getattr(program, "getAddressFactory", None)
     addr_factory = addr_factory_fn() if addr_factory_fn is not None else None
     out: list[dict[str, Any]] = []
-    seen_targets: set[str] = set()
+    seen_targets: set[tuple[str, str]] = set()
     for op in ops:
         mnemonic = str(op.getMnemonic())
         if mnemonic != "CALLIND":
@@ -374,8 +533,9 @@ def _resolve_indirect_calls(ops: list, program) -> list[dict[str, Any]]:
                     func = fm.getFunctionContaining(addr)
                 if func is not None:
                     target_entry = func.getEntryPoint().toString()
-                    if target_entry not in seen_targets:
-                        seen_targets.add(target_entry)
+                    dedup_key = (call_site, target_entry)
+                    if dedup_key not in seen_targets:
+                        seen_targets.add(dedup_key)
                         out.append(
                             {
                                 "call_site": call_site,
@@ -400,15 +560,16 @@ def _resolve_indirect_calls(ops: list, program) -> list[dict[str, Any]]:
             load_op = _trace_to_load(target_vn)
             if load_op is None:
                 continue
-            result = _extract_table_base(load_op)
+            result = _extract_table_base(load_op, program)
             if result is None:
                 continue
             base_int, stride = result
             entries = _scan_table_entries(mem, fm, base_int, stride, addr_factory)
             for target_entry, target_name in entries:
-                if target_entry in seen_targets:
+                dedup_key = (call_site, target_entry)
+                if dedup_key in seen_targets:
                     continue
-                seen_targets.add(target_entry)
+                seen_targets.add(dedup_key)
                 out.append(
                     {
                         "call_site": call_site,
@@ -499,11 +660,7 @@ def _read_unsigned(mem, addr, size: int) -> int | None:
     except Exception:  # noqa: BLE001
         _log.warning("failed to read memory bytes at address", exc_info=True)
         return None
-    big_endian = True
-    try:
-        big_endian = bool(mem.isBigEndian())
-    except Exception:  # noqa: BLE001
-        _log.debug("could not determine endianness, defaulting to big-endian")
+    big_endian = bool(mem.isBigEndian())
     order = raw if big_endian else bytes(reversed(raw))
     value = 0
     for byte in order:
@@ -577,7 +734,7 @@ def _resolve_callother_stores(ops: list[dict[str, Any]], program) -> None:
             op_dict["inputs"] = [
                 {"const": 0, "size": userop_input["size"]},
                 inputs[1],
-                {"const": 0, "size": inputs[3]["const"]},
+                inputs[2],
             ]
         else:
             op_dict["inputs"] = [

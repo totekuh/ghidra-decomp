@@ -4,8 +4,9 @@
 
 Each `.c` file includes a metadata header. Its adjacent JSON sidecar records body
 ranges, signature and variable storage, calls, references, related strings and
-globals, decompilation status, artifact paths, and hashes. Assembly files contain
-instruction addresses, raw bytes, mnemonics, and operands.
+globals, decompilation status, artifact paths, hashes, `similarity_hash`,
+`instruction_count`, and `has_no_return`. Assembly files contain instruction
+addresses, raw bytes, mnemonics, and operands.
 
 ```c
 // Function: parse_config
@@ -27,6 +28,7 @@ being left as prose inside the C:
 
 ```json
 "is_thunk": true,
+"has_no_return": false,
 "thunk": {"name": "getenv", "address": "EXTERNAL:00000001"},
 "decompilation": {
   "status": "success",
@@ -38,6 +40,43 @@ being left as prose inside the C:
 `decompilation.polished` is `true` when the readability pipeline rewrote the
 function's pseudocode and `false` under `--no-polish` or when a function fell
 back to raw output. See [polish.md](polish.md).
+
+`similarity_hash` is a 16-character hex prefix of a SHA-256 over the function's
+uppercased mnemonic sequence (operands stripped). Identical functions across
+binaries produce identical hashes regardless of link address. `null` when the
+function has no instructions. `instruction_count` is the number of assembly
+instructions. Both appear in the sidecar and in `functions.json`.
+
+`has_no_return` is `true` when Ghidra's analysis determined the function never
+returns to its caller (e.g. `exit`, `abort`, panic wrappers). `false` by default.
+
+`basic_blocks` is the instruction-level control flow graph. Each block has a
+`start` and `end` address and a list of `successors`, each with a target
+`address` and flow `type` (`FALL_THROUGH`, `CONDITIONAL_JUMP`,
+`UNCONDITIONAL_JUMP`, `CALL`, `COMPUTED_JUMP`, etc.):
+
+```json
+"basic_blocks": [
+  {
+    "start": "00401000",
+    "end": "00401012",
+    "successors": [
+      {"address": "00401014", "type": "CONDITIONAL_JUMP"},
+      {"address": "00401030", "type": "FALL_THROUGH"}
+    ]
+  },
+  {
+    "start": "00401014",
+    "end": "0040102e",
+    "successors": [
+      {"address": "00401000", "type": "UNCONDITIONAL_JUMP"}
+    ]
+  }
+]
+```
+
+A back-edge (successor address ≤ block start) indicates a loop. Cyclomatic
+complexity = edges − blocks + 2. Empty for functions with no instructions.
 
 ## Pcode export (`--pcode`)
 
@@ -54,9 +93,10 @@ are folded. One envelope per function:
 
 ```json
 {
-  "schema_version": 9,
+  "schema_version": 10,
   "function": "RTMPDeFragmentDataFrame",
   "entry": "00087514",
+  "has_no_return": false,
   "body_ranges": [{"start": "00087514", "end": "000878ff"}],
   "arch": "MIPS:LE:32:default",
   "ops": [ ... ], "varnodes": [ ... ], "blocks": [ ... ],
@@ -97,7 +137,9 @@ are folded. One envelope per function:
   caller-site `HighVariable` type display name (e.g. `"struct foo *"`), or `null`
   for constants and varnodes with no recovered type. `return_type` is the
   callee's return type as propagated by the decompiler to the output varnode,
-  or `null` when the call has no output or no recovered type.
+  or `null` when the call has no output or no recovered type. `has_no_return`
+  is `true` when Ghidra determined the callee never returns (e.g. `exit`,
+  `abort`), `false` otherwise or when the callee is unresolved.
 - **`locals`** — stack-resident variables with base `stack_offset`, byte `size`,
   and array `{"elem_size", "count"}`: stack-buffer capacity, the alloc side for
   stack overflows. Empty when a function keeps no buffers on the stack.
@@ -187,11 +229,13 @@ With `--alloc-map`, the export produces `alloc_map.json` recording every allocat
 call site in the binary — where the result pointer is stored, how it flows forward,
 and the resolved size. The flag implies `--pcode`.
 
-The map knows 35+ built-in allocators (libc `malloc`/`calloc`/`realloc`/`strdup` and
-Linux kernel `kmalloc`/`kzalloc`/`kcalloc`/`vmalloc`/`devm_kmalloc`/etc.), plus a
-fallback heuristic for functions whose name contains "alloc". Extend the list with
-`--alloc-map-config` pointing to a JSON file that maps function names to size-argument
-specs.
+The map knows ~160 built-in allocators across 20 categories (libc, Linux kernel,
+MediaTek/Ralink, Qualcomm, Broadcom, Intel WiFi, Realtek, FreeRTOS, Zephyr,
+ESP-IDF, LiteOS, ThreadX, VxWorks, NuttX, glib, jemalloc, tcmalloc, Windows
+user/kernel, Apple/XNU, C++ mangled, Rust, glibc internals, OpenSSL, SQLite).
+Only catalog-matched functions produce entries — no heuristic guessing. Extend
+the list with `--alloc-map-config` pointing to a JSON file that maps function
+names to size-argument specs.
 
 ```json
 {
@@ -223,8 +267,9 @@ specs.
 }
 ```
 
-- **`size_expr`** — `"const"` (literal), `"variable"` (runtime), `"product"`
-  (two-arg product, e.g. calloc), or `"unknown"` (implicit/unresolvable).
+- **`size_expr`** — `"const"` (literal), `"variable"` (runtime), or `"product"`
+  (two-arg product, e.g. calloc). Catalog entries with `null` size spec (e.g.
+  `strdup`, `kmem_cache_alloc`) produce `"unknown"`.
 - **`size_vn`** — when `size_expr` is `"variable"`, the varnode id in this
   function's pcode that holds the size, for backward slicing.
 - **`struct_type`** — when the allocator's return value is cast to or stored into a
@@ -263,16 +308,18 @@ for overflow analysis, separate from heap entries so existing consumers are unaf
 
 ### Allocator wrapper unwrapping
 
-When a call targets a function that is not in the known allocator list but is a
-simple wrapper — it calls exactly one known allocator, returns the result, and passes
-a parameter as the size without arithmetic — the alloc map resolves the size through
-the wrapper chain. `unwrapped_via` documents the chain
+Wrapper detection scans every function's pcode for the wrapper pattern: 1-4 CALL
+sites where every output is returned (not stored) and parameters are forwarded to
+callees. This works on any callee — not gated on the allocator catalog — so
+wrapper-of-wrapper chains are detected naturally. When a caller invokes a detected
+wrapper, the alloc map resolves the size through the wrapper chain using serialized
+pcode call arguments. `unwrapped_via` documents the chain
 (`"safe_malloc -> calloc"`, `"opt_malloc -> safe_malloc -> calloc"`); it is `null`
 for direct allocator calls.
 
-Multi-path wrappers are supported: a function with up to 4 allocator call sites
-qualifies when every site is store-free, returns its result, and derives the same
-size spec. Unwrap depth is uncapped with cycle protection.
+Multi-path wrappers are supported: a function with up to 4 call sites qualifies
+when every site is store-free, returns its result, and derives the same size spec.
+Unwrap depth is uncapped with cycle protection.
 
 ## Struct map (`--struct-map`)
 
@@ -376,10 +423,11 @@ and indexes are durable.
 ## Timeout and failure
 
 Each function receives at most the configured `--timeout`, never multiplied by worker
-count or retries. A function that the decompiler declines is recorded as `fallback`; a
-timeout or exception is recorded as `failed`, which `--resume` retries on a later run.
-Either way the C artifact contains the error and the normal assembly artifact remains
-available for analysis.
+count or retries. A function whose decompilation completes but produces no C output is
+recorded as `fallback`; a timeout, exception, low-level error, or zero-instruction
+function is recorded as `failed`, which `--resume` retries on a later run. Either way
+the C artifact contains the error and the normal assembly artifact remains available
+for analysis.
 
 `successful`, `fallback`, and `failed` partition the discovered functions. `skipped`
 counts the reused subset and overlaps them: it answers how much work a run avoided,

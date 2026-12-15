@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 from ._parser import apply_edits, node_text, parse
-from .prelude import ZERO_LITERALS
+from .prelude import is_zero
 
 _OPPOSITE_OP = {"!=": "==", "==": "!="}
 
+_NEEDS_PARENS_FOR_NOT = frozenset(
+    {
+        "binary_expression",
+        "conditional_expression",
+        "assignment_expression",
+        "comma_expression",
+    }
+)
 
-def _is_zero(node) -> bool:
-    if node.type == "number_literal":
-        return node_text(node) in ZERO_LITERALS
-    if node.type == "parenthesized_expression" and node.named_child_count == 1:
-        return _is_zero(node.named_children[0])
-    return False
+
+_is_zero = is_zero
 
 
 def _is_boolean_context(node) -> bool:
@@ -89,13 +93,23 @@ def _collect_simplifications(node) -> list[tuple[int, int, str]]:
                     if op == "!=":
                         edits.append((node.start_byte, node.end_byte, other))
                     elif op == "==":
-                        edits.append((node.start_byte, node.end_byte, f"!{other}"))
+                        neg = (
+                            f"!({other})"
+                            if left.type in _NEEDS_PARENS_FOR_NOT
+                            else f"!{other}"
+                        )
+                        edits.append((node.start_byte, node.end_byte, neg))
                 elif _is_zero(left):
                     other = node_text(right)
                     if op == "!=":
                         edits.append((node.start_byte, node.end_byte, other))
                     elif op == "==":
-                        edits.append((node.start_byte, node.end_byte, f"!{other}"))
+                        neg = (
+                            f"!({other})"
+                            if right.type in _NEEDS_PARENS_FOR_NOT
+                            else f"!{other}"
+                        )
+                        edits.append((node.start_byte, node.end_byte, neg))
 
     if node.type == "unary_expression":
         op = node.child(0)
@@ -114,9 +128,22 @@ def _collect_simplifications(node) -> list[tuple[int, int, str]]:
                     if inner_op is not None and node_text(inner_op) == "!":
                         inner_arg = inner.child(1)
                         if inner_arg is not None:
-                            edits.append(
-                                (node.start_byte, node.end_byte, node_text(inner_arg))
-                            )
+                            if _is_boolean_context(node):
+                                edits.append(
+                                    (
+                                        node.start_byte,
+                                        node.end_byte,
+                                        node_text(inner_arg),
+                                    )
+                                )
+                            else:
+                                edits.append(
+                                    (
+                                        node.start_byte,
+                                        node.end_byte,
+                                        f"({node_text(inner_arg)}) != 0",
+                                    )
+                                )
 
                 elif inner.type == "binary_expression":
                     inner_op_node = None

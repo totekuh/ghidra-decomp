@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -9,7 +10,7 @@ import os
 import shutil
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,10 +24,10 @@ from .filesystem import (
     fsync_directory,
 )
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 CORPUS_OWNER = "ghidra-decomp"
 
-OWNED_SCHEMA_VERSIONS = frozenset({2, 3, 4, 5, 6, 7, 8, SCHEMA_VERSION})
+OWNED_SCHEMA_VERSIONS = frozenset({2, 3, 4, 5, 6, 7, 8, 9, SCHEMA_VERSION})
 
 
 @dataclass(frozen=True)
@@ -97,7 +98,7 @@ def _owned_complete_manifest(output: Path) -> bool:
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        logger.debug("failed to read or parse manifest.json", exc_info=True)
+        logger.warning("failed to read or parse manifest.json", exc_info=True)
         return False
     return (
         isinstance(manifest, dict)
@@ -153,7 +154,7 @@ def _backup_generation(output: Path, backup: Path) -> int:
     try:
         return int(generation)
     except ValueError:
-        logger.debug("failed to parse backup generation number", exc_info=True)
+        logger.warning("failed to parse backup generation number", exc_info=True)
         return -1
 
 
@@ -177,12 +178,12 @@ def _staging_directories(output: Path) -> list[Path]:
     ]
 
 
-def staging_lock(staging: Path):
+def staging_lock(staging: Path) -> contextlib.AbstractContextManager[None]:
     """Hold ownership of a staging directory for the lifetime of a run."""
     from contextlib import contextmanager as _cm
 
     @_cm
-    def _lock():
+    def _lock() -> Iterator[None]:
         lock_path = _staging_lock_path(staging)
         try:
             with file_lock(lock_path, blocking=False) as acquired:

@@ -2,27 +2,79 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+from typing import Any
 
 from ghidra_decomp.decompiler.worker import _thunk_target
 
 logger = logging.getLogger(__name__)
 
 
-def _disassemble_function(program, func) -> str:
-    """Return addressed assembly with raw instruction bytes."""
+def compute_similarity_hash(mnemonics: list[str]) -> str | None:
+    """SHA-256 prefix over uppercased mnemonic sequence. None if empty."""
+    if not mnemonics:
+        return None
+    return hashlib.sha256("\n".join(m.upper() for m in mnemonics).encode()).hexdigest()[
+        :16
+    ]
+
+
+def _disassemble_function(program, func) -> tuple[str, str | None, int]:
+    """Return (assembly_text, similarity_hash, instruction_count)."""
     listing = program.getListing()
-    lines = []
+    lines: list[str] = []
+    mnemonics: list[str] = []
     for instr in listing.getInstructions(func.getBody(), True):
         addr = instr.getAddress()
         raw_bytes = " ".join(f"{int(value) & 0xFF:02x}" for value in instr.getBytes())
-        mnemonic = instr.getMnemonicString()
+        mnemonic = str(instr.getMnemonicString())
+        mnemonics.append(mnemonic)
         num_ops = instr.getNumOperands()
         operands = ", ".join(
             instr.getDefaultOperandRepresentation(i) for i in range(num_ops)
         )
         lines.append(f"{addr}:  {raw_bytes:<24}  {mnemonic:<10} {operands}\n")
-    return "".join(lines)
+    return "".join(lines), compute_similarity_hash(mnemonics), len(mnemonics)
+
+
+def _extract_basic_blocks(program, func) -> list[dict]:
+    """Extract instruction-level basic blocks and CFG edges for a function."""
+    try:
+        from ghidra.program.model.block import BasicBlockModel
+        from ghidra.util.task import TaskMonitor
+
+        monitor = TaskMonitor.DUMMY
+        model = BasicBlockModel(program)
+        blocks: list[dict] = []
+        block_iter = model.getCodeBlocksContaining(func.getBody(), monitor)
+        while block_iter.hasNext():
+            block = block_iter.next()
+            successors: list[dict] = []
+            dest_iter = block.getDestinations(monitor)
+            while dest_iter.hasNext():
+                ref = dest_iter.next()
+                successors.append(
+                    {
+                        "address": str(ref.getDestinationAddress().toString()),
+                        "type": str(ref.getFlowType().toString()),
+                    }
+                )
+            blocks.append(
+                {
+                    "start": str(block.getMinAddress().toString()),
+                    "end": str(block.getMaxAddress().toString()),
+                    "successors": successors,
+                }
+            )
+        return blocks
+    except ImportError:
+        raise
+    except Exception:  # noqa: BLE001
+        raise RuntimeError(
+            f"basic block extraction failed for {func.getName()} "
+            f"at {func.getEntryPoint()}"
+        ) from None
 
 
 def _extract_function_references(program, func) -> tuple[list[dict], list[dict]]:
@@ -115,7 +167,7 @@ _ADDRESS_TAKEN_REF_TYPES = frozenset({"DATA", "INDIRECTION"})
 _MAX_TABLE_SCAN = 512
 
 
-def _code_xrefs_to(addr, ref_manager, memory):
+def _code_xrefs_to(addr, ref_manager, memory) -> list[Any]:
     """Return references to *addr* whose source is in an executable block."""
     results = []
     for ref in ref_manager.getReferencesTo(addr):
@@ -151,7 +203,7 @@ def _find_table_region(
     # Cache: check if this slot falls within a known base
     for base_int, cached_refs in seen_table_bases.items():
         if base_int <= slot_int < base_int + _MAX_TABLE_SCAN * pointer_size:
-            return cached_refs
+            return list(cached_refs)
 
     base_addr = None
 
@@ -227,7 +279,7 @@ def _find_table_region(
     base_int = int(base_addr.getOffset())
     refs = _code_xrefs_to(base_addr, ref_manager, memory)
     seen_table_bases[base_int] = refs
-    return refs
+    return list(refs)
 
 
 def _resolve_address_taken(
@@ -245,13 +297,9 @@ def _resolve_address_taken(
     addr_factory = program.getAddressFactory()
     listing = program.getListing()
     symbol_table = program.getSymbolTable()
-    try:
-        pointer_size = addr_factory.getDefaultAddressSpace().getSize() // 8
-    except Exception:
-        logger.debug(
-            "failed to get default address space size, defaulting to 8", exc_info=True
-        )
-        pointer_size = 8
+    from ghidra_decomp.program_info import get_pointer_size
+
+    pointer_size = get_pointer_size(program)
     seen_table_bases: dict[int, list] = {}
 
     for record in records:
@@ -477,6 +525,7 @@ def _extract_function_record(
             ),
         },
         "is_thunk": func.isThunk(),
+        "has_no_return": bool(func.hasNoReturn()),
         "thunk": _thunk_target(func),
         "stack_frame": {
             "frame_size": stack_frame.getFrameSize(),

@@ -23,7 +23,7 @@ try:
     from ..pcode import _varnode_key
 except ImportError:  # pragma: no cover - fallback for older installs
 
-    def _varnode_key(vn):  # type: ignore[misc]
+    def _varnode_key(vn) -> tuple:  # type: ignore[misc]
         defop = vn.getDef()
         def_time = defop.getSeqnum().getTime() if defop is not None else -1
         return (space_name(vn), int(vn.getOffset()), int(vn.getSize()), def_time)
@@ -215,7 +215,7 @@ def _classify_store(
 
     # Fallback: some other computed address
     return {
-        "kind": "array",
+        "kind": "unknown",
         "base_type": None,
         "field_offset": None,
         "field_name": None,
@@ -354,20 +354,6 @@ def _follow_output(
                 returned = True
 
     return stores, passed_to, returned
-
-
-def _serialize_call_args(
-    call_inputs: list, namer: VarnodeNamer
-) -> list[dict[str, Any]]:
-    """Serialize CALL arguments (inputs[1:]) for the wrapper post-pass."""
-    args = call_inputs[1:]
-    result: list[dict[str, Any]] = []
-    for arg in args:
-        if arg.isConstant():
-            result.append({"const": int(arg.getOffset())})
-        else:
-            result.append({"vn": namer.id_for(arg)})
-    return result
 
 
 def _extract_struct_type(output_vn) -> str | None:

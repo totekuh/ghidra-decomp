@@ -2,11 +2,11 @@
 
 Bulk-decompile binaries into browsable source trees using Ghidra.
 
-Takes a binary, runs Ghidra's decompiler on every function, and produces a directory of `.c` files and JSON indexes — ready for grep, code review, or AI-assisted analysis.
+Takes a binary, runs Ghidra's decompiler on every function, and produces a directory of `.c` files and JSON indexes. The output is plain files — once exported, Ghidra is no longer needed. AI agents, scripts, and human analysts all work with the same grep/read workflow they use on source code.
 
 ## Why
 
-Reverse engineering through Ghidra's GUI (or MCP) means looking at one function at a time. This tool dumps everything upfront so you can treat the binary like a normal codebase: grep for patterns, read call graphs, search strings — all without waiting for decompilation round-trips.
+Reverse engineering through Ghidra's GUI or MCP means looking at one function at a time. This tool dumps everything upfront so you can treat the binary like a normal codebase: grep for patterns, trace callgraphs, map allocations, search strings. An agent with file-read tools can navigate the entire binary autonomously.
 
 ## Install
 
@@ -42,7 +42,7 @@ ghidra-decomp ./firmware.bin -o ./firmware_decomp
 | `--timeout` | Per-function decompilation timeout (seconds) | 60 |
 | `--combined` | Also emit `all_functions.c` | off |
 | `--pcode` | Also emit `<function>.pcode.json` per function: SSA high-pcode ops, def-use, block CFG, varnode storage, resolved call arguments with caller-site types, and return types | off |
-| `--alloc-map` | Emit `alloc_map.json` recording every allocation call site, where the result pointer is stored, and how it flows forward. Detects allocator wrappers and resolves sizes through wrapper chains. Implies `--pcode`. | off |
+| `--alloc-map` | Emit `alloc_map.json` recording every allocation call site from a 160-entry catalog, where the result pointer is stored, and how it flows forward. Detects allocator wrappers and resolves sizes through wrapper chains. Implies `--pcode`. | off |
 | `--alloc-map-config` | JSON file extending the built-in allocator list for `--alloc-map` | none |
 | `--struct-map` | Emit `struct_map.json` recording every resolved struct/union type referenced by decompiled code, with field layouts sorted by offset. When combined with `--gdt`, includes all GDT types unfiltered. Implies `--alloc-map`. | off |
 | `--version` | Print version and exit | |
@@ -123,7 +123,7 @@ resolve efficiently.
 By default, decompiled pseudocode is run through a post-processing pipeline that
 rewrites Ghidra's output into more readable C without changing semantics —
 `while`→`for` loops, `x = x + 1`→`x += 1`, `if (c) { return 1; } return 0;`→
-`return c;`, struct-field and vtable synthesis on stripped binaries, and more.
+`return (c) != 0;`, struct-field and vtable synthesis on stripped binaries, and more.
 Pass `--no-polish` to get Ghidra's raw output instead. Each function's sidecar
 records whether it was polished.
 
@@ -167,6 +167,8 @@ firmware_decomp/
 └── metadata.json
 ```
 
+Each function's JSON sidecar includes a `similarity_hash` (16-char hex mnemonic-sequence hash for cross-binary matching), `instruction_count`, `has_no_return` flag, and `basic_blocks` (instruction-level CFG with flow-typed edges for reachability, complexity, and patch diffing). The pcode export also carries `has_no_return` on both function envelopes and individual call records.
+
 See [docs/output-format.md](docs/output-format.md) for the full artifact contract, sidecar structure, type records, and manifest semantics.
 
 ## Callgraph Queries (no Ghidra needed)
@@ -196,6 +198,16 @@ docker compose run --rm ghidra-decomp /input/firmware.bin -o /output/firmware_de
 2. **Analyze** the output like source code — grep, glob, read
 3. **Re-run** with `--resume`, or narrow with `--include`/`--function`
 4. **Write back** renames/annotations to Ghidra via MCP (separate tool, not yet built)
+
+### For AI Agents
+
+Point any agent with file-read tools at the output directory. No MCP server or Ghidra process needed after export.
+
+- **Vulnerability research:** Read `callgraph.json` to find paths from input to dangerous sinks, then read the `.c` files along that path. `string_args` on callgraph edges show what constants flow into each call site.
+- **Allocation analysis:** `alloc_map.json` lists every heap allocation with sizes, wrapper chains, and where the pointer is stored or passed. Stack buffer entries included.
+- **Data flow:** Pcode sidecars (`--pcode`) carry SSA def-use edges, varnode types, and resolved call arguments — enough for taint-style analysis without re-running Ghidra.
+- **Cross-binary matching:** `similarity_hash` on each function lets agents identify statically linked or copied code across different binaries.
+- **Offline queries:** `ghidra-decomp-query` checks reachability and finds paths in the callgraph without Ghidra.
 
 ## Shell Completion
 

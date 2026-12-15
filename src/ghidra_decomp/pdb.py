@@ -115,9 +115,10 @@ def parse_rsds(binary: Path) -> RsdsInfo | None:
         d4 = guid_bytes[8:16].hex().upper()
         guid = f"{d1:08X}{d2:04X}{d3:04X}{d4}"
 
-        pdb_name = (
-            pdb_path_str.rsplit("\\", 1)[-1] if "\\" in pdb_path_str else pdb_path_str
-        )
+        raw_name = pdb_path_str.replace("\\", "/").rsplit("/", 1)[-1]
+        if not raw_name or raw_name in (".", ".."):
+            return None
+        pdb_name = raw_name
 
         return RsdsInfo(guid=guid, age=age, pdb_name=pdb_name, pdb_path=pdb_path_str)
 
@@ -126,12 +127,14 @@ def parse_rsds(binary: Path) -> RsdsInfo | None:
 
 def symbol_server_url(info: RsdsInfo) -> str:
     """Build the Microsoft symbol server URL for a PDB."""
-    return f"{_SYMBOL_SERVER}/{info.pdb_name}/{info.guid}{info.age}/{info.pdb_name}"
+    return f"{_SYMBOL_SERVER}/{info.pdb_name}/{info.guid}{info.age:X}/{info.pdb_name}"
 
 
 def pdb_cache_path(info: RsdsInfo, cache_dir: Path) -> Path:
     """Canonical local path for a cached PDB."""
-    return cache_dir / "pdb" / info.pdb_name / f"{info.guid}{info.age}" / info.pdb_name
+    return (
+        cache_dir / "pdb" / info.pdb_name / f"{info.guid}{info.age:X}" / info.pdb_name
+    )
 
 
 def fetch_pdb(info: RsdsInfo, cache_dir: Path) -> Path | None:
@@ -147,9 +150,7 @@ def fetch_pdb(info: RsdsInfo, cache_dir: Path) -> Path | None:
     pdb_bytes = _download(url)
     if pdb_bytes is None:
         compressed_name = info.pdb_name[:-1] + "_"
-        compressed_url = (
-            f"{_SYMBOL_SERVER}/{info.pdb_name}/{info.guid}{info.age}/{compressed_name}"
-        )
+        compressed_url = f"{_SYMBOL_SERVER}/{info.pdb_name}/{info.guid}{info.age:X}/{compressed_name}"
         cab_bytes = _download(compressed_url)
         if cab_bytes is None:
             return None
@@ -157,14 +158,18 @@ def fetch_pdb(info: RsdsInfo, cache_dir: Path) -> Path | None:
         if pdb_bytes is None:
             return None
 
+    if not pdb_bytes.startswith(b"Microsoft C/C++ MSF 7.00\r\n"):
+        logger.warning("downloaded PDB does not have MSF magic, discarding")
+        return None
+
     cached.parent.mkdir(parents=True, exist_ok=True)
     tmp = None
     try:
         fd, tmp = tempfile.mkstemp(dir=cached.parent, suffix=".tmp")
         import os
 
-        os.write(fd, pdb_bytes)
-        os.close(fd)
+        with os.fdopen(fd, "wb") as f:
+            f.write(pdb_bytes)
         Path(tmp).replace(cached)
     except OSError:
         logger.warning("failed to write PDB to local cache", exc_info=True)
@@ -200,9 +205,12 @@ def prompt_pdb_fetch(info: RsdsInfo) -> bool:
     )
     try:
         answer = input().strip().lower()
-    except (EOFError, KeyboardInterrupt):
+    except EOFError:
         click.echo()
         return False
+    except KeyboardInterrupt:
+        click.echo()
+        raise
     return answer in ("", "y", "yes")
 
 
@@ -218,7 +226,7 @@ def _rva_to_file_offset(
         vsize = struct.unpack_from("<I", data, s + 8)[0]
         raw_offset = struct.unpack_from("<I", data, s + 20)[0]
         if vaddr <= rva < vaddr + vsize:
-            return raw_offset + (rva - vaddr)
+            return int(raw_offset + (rva - vaddr))
     return None
 
 
@@ -227,7 +235,7 @@ def _download(url: str) -> bytes | None:
     request = Request(url, headers={"User-Agent": "ghidra-decomp"})  # noqa: S310
     try:
         with urlopen(request, timeout=30) as response:  # noqa: S310
-            return response.read()
+            return bytes(response.read())
     except (HTTPError, URLError, OSError):
         logger.warning("failed to download PDB from symbol server", exc_info=True)
         return None

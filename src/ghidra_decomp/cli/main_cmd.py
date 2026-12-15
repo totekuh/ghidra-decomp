@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import re
+import sys
 from pathlib import Path
 
 import click
+
+_quiet = False
+
+
+def _echo(*args, **kwargs) -> None:
+    """click.echo wrapper that suppresses output in --json mode."""
+    if not _quiet:
+        click.echo(*args, **kwargs)
 
 
 def _validate_regex(
@@ -400,16 +407,14 @@ def main(
     kernel_config: Path | None,
     no_tree_headers: bool,
     json_output: bool,
-):
+) -> None:
     """Decompile BINARY into a browsable source tree.
 
     Produces one .c file per function, plus JSON indexes for strings,
     call graph, imports, and exports.
     """
-    _stdout_suppressor: contextlib.ExitStack | None = None
-    if json_output:
-        _stdout_suppressor = contextlib.ExitStack()
-        _stdout_suppressor.enter_context(contextlib.redirect_stdout(io.StringIO()))
+    global _quiet
+    _quiet = json_output
     try:
         if list_langs:
             list_languages(ghidra_path=ghidra_path)
@@ -435,12 +440,9 @@ def main(
             except KernelGdtError as exc:
                 raise click.ClickException(str(exc)) from exc
             if json_output:
-                if _stdout_suppressor is not None:
-                    _stdout_suppressor.close()
-                    _stdout_suppressor = None
                 click.echo(json.dumps(stats, indent=2))
             else:
-                click.echo(f"\nDone. {stats['types_count']} types exported to {output}")
+                _echo(f"\nDone. {stats['types_count']} types exported to {output}")
             return
 
         if kernel_src is None:
@@ -477,18 +479,18 @@ def main(
 
         output = output.resolve()
 
-        click.echo(f"Binary:  {binary}")
-        click.echo(f"Output:  {output}")
+        _echo(f"Binary:  {binary}")
+        _echo(f"Output:  {output}")
         if base_addr is not None:
-            click.echo(f"Base:    {base_addr}")
+            _echo(f"Base:    {base_addr}")
         if entry is not None:
-            click.echo(f"Entry:   {entry}")
+            _echo(f"Entry:   {entry}")
         if language is not None:
-            click.echo(f"Lang:    {language}")
+            _echo(f"Lang:    {language}")
         if compiler is not None:
-            click.echo(f"CSpec:   {compiler}")
+            _echo(f"CSpec:   {compiler}")
         if pdb is not None:
-            click.echo(f"PDB:     {pdb}")
+            _echo(f"PDB:     {pdb}")
 
         if struct_map:
             alloc_map = True
@@ -532,15 +534,23 @@ def main(
         )
 
         if json_output:
-            if _stdout_suppressor is not None:
-                _stdout_suppressor.close()
-                _stdout_suppressor = None
             click.echo(json.dumps(_build_json_summary(binary, output), indent=2))
         else:
-            click.echo(f"\nDone. Output at: {output}")
+            _echo(f"\nDone. Output at: {output}")
+
+        manifest_path = output / "manifest.json"
+        if manifest_path.exists():
+            _counts = json.loads(manifest_path.read_text(encoding="utf-8")).get(
+                "counts", {}
+            )
+            if _counts.get("failed", 0) > 0:
+                sys.exit(2)
+    except Exception as exc:
+        if json_output:
+            click.echo(json.dumps({"error": str(exc)}))
+        raise
     finally:
-        if _stdout_suppressor is not None:
-            _stdout_suppressor.close()
+        _quiet = False
 
 
 if __name__ == "__main__":

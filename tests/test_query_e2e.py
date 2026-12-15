@@ -107,13 +107,13 @@ def test_reachable_follows_the_deep_chain(export_dir):
 
 
 def test_reachable_is_directional(export_dir):
-    output = _run("reachable", export_dir, "leaf_hash", "entry")
+    output = _run("reachable", export_dir, "leaf_hash", "entry", exit_code=1)
 
     assert output.strip() == "Not reachable: leaf_hash -> entry"
 
 
 def test_isolated_node_reaches_nothing(export_dir):
-    output = _run("reachable", export_dir, "isolated_node", "leaf_add")
+    output = _run("reachable", export_dir, "isolated_node", "leaf_add", exit_code=1)
 
     assert output.strip() == "Not reachable: isolated_node -> leaf_add"
 

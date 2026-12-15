@@ -379,31 +379,21 @@ class TestAllocComplex2Negative:
     def test_no_alloc_function_has_no_entries(self):
         """no_alloc_at_all calls only memset_fake/consume/dealloc — no alloc entries."""
         entries = _entries_for(self.output, "no_alloc_at_all")
-        # dealloc contains "alloc" so the heuristic may fire for it.
-        # Filter to only known allocator names (malloc/calloc/realloc etc.)
-        real_alloc_entries = [
-            e
-            for e in entries
-            if e["callee"] in ("malloc", "calloc", "realloc", "kmalloc", "kzalloc")
-        ]
-        assert real_alloc_entries == [], (
-            f"no_alloc_at_all should have no real allocator entries: {entries}"
-        )
+        assert entries == [], f"no_alloc_at_all should have zero entries: {entries}"
 
-    def test_heuristic_fires_on_alloc_substring(self):
-        """count_alloc_failures contains 'alloc' → heuristic fires, size_expr=unknown."""
+    def test_non_catalog_callee_produces_no_entry(self):
+        """count_alloc_failures contains 'alloc' but is not in catalog — no entry."""
         entries = _entries_for(self.output, "calls_count_alloc")
-        # The heuristic fires because "count_alloc_failures" contains "alloc"
-        heuristic = [e for e in entries if e["callee"] == "count_alloc_failures"]
-        if heuristic:
-            assert heuristic[0]["size_expr"] == "unknown"
+        junk = [e for e in entries if e["callee"] == "count_alloc_failures"]
+        assert junk == [], f"non-catalog callee should produce no entry: {junk}"
 
-    def test_dealloc_heuristic_produces_unknown(self):
-        """dealloc contains 'alloc' so heuristic may fire — if so, size_expr=unknown."""
-        entries = _entries_for(self.output, "no_alloc_at_all")
-        dealloc_entries = [e for e in entries if e["callee"] == "dealloc"]
-        for e in dealloc_entries:
-            assert e["size_expr"] == "unknown"
+    def test_no_junk_entries(self):
+        """Zero entries with size_expr='unknown' — no heuristic junk."""
+        data = _alloc_map(self.output)
+        junk = [e for e in data["entries"] if e["size_expr"] == "unknown"]
+        assert junk == [], (
+            f"found {len(junk)} junk entries: {[e['callee'] for e in junk[:5]]}"
+        )
 
 
 # ── Tier 2b: stack-local allocation tests ────────────────────────────
@@ -586,11 +576,10 @@ class TestAllocWrapper:
         assert e["unwrapped_via"] == "two_path_alloc -> safe_malloc -> calloc"
 
     def test_not_wrapper_different_size_params(self):
-        """Two allocs with different size params stays unwrapped_via=None."""
+        """pick_alloc not in catalog or wrapper_db (specs disagree) — no entry."""
         entries = _entries_for(self.output, "use_pick")
         picks = [e for e in entries if e["callee"] == "pick_alloc"]
-        assert picks, "pick_alloc entry missing"
-        assert picks[0]["unwrapped_via"] is None
+        assert picks == [], f"pick_alloc should produce no entry: {picks}"
 
     def test_deep_5_level_chain(self):
         entries = _entries_for(self.output, "use_deep")
@@ -708,7 +697,7 @@ class TestAllocCustomConfig:
 
 @pytest.mark.parametrize("fixture", ALLOC_FIXTURES_CUSTOM[:1], scope="class")
 class TestAllocCustomWithoutConfig:
-    """Without custom config, vendor allocators get null sizes via heuristic."""
+    """Without custom config, vendor allocators produce no entries (catalog-only)."""
 
     @pytest.fixture(autouse=True, scope="class")
     @classmethod
@@ -719,21 +708,17 @@ class TestAllocCustomWithoutConfig:
             ghidra_path,
         )
 
-    def test_3arg_vendor_alloc_size_is_null_without_config(self):
+    def test_3arg_vendor_alloc_absent_without_config(self):
         entries = _entries_for(self.output, "custom_3arg_const")
         vendor = [e for e in entries if e["callee"] == "vendor_alloc_3arg"]
-        assert len(vendor) == 1
-        assert vendor[0]["size"] is None
-        assert vendor[0]["size_expr"] == "unknown"
+        assert vendor == [], "non-catalog vendor alloc should produce no entry"
 
-    def test_2arg_vendor_alloc_size_is_null_without_config(self):
+    def test_2arg_vendor_alloc_absent_without_config(self):
         entries = _entries_for(self.output, "custom_2arg_const")
         vendor = [e for e in entries if e["callee"] == "vendor_alloc_2arg"]
-        assert len(vendor) == 1
-        assert vendor[0]["size"] is None
+        assert vendor == [], "non-catalog vendor alloc should produce no entry"
 
-    def test_1arg_vendor_alloc_detected_by_heuristic(self):
+    def test_1arg_vendor_alloc_absent_without_config(self):
         entries = _entries_for(self.output, "custom_1arg_const")
         vendor = [e for e in entries if e["callee"] == "vendor_alloc_1arg"]
-        assert len(vendor) == 1
-        assert vendor[0]["size"] is None
+        assert vendor == [], "non-catalog vendor alloc should produce no entry"

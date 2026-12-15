@@ -213,9 +213,9 @@ class TestSymbolServerUrl:
             "MpSvc.pdb/BD124415890CD9D15591374C078A9B661/MpSvc.pdb"
         )
 
-    def test_age_appended_as_decimal(self):
+    def test_age_appended_as_hex(self):
         info = RsdsInfo(guid="AABB", age=12, pdb_name="x.pdb", pdb_path="x.pdb")
-        assert "/AABB12/x.pdb" in symbol_server_url(info)
+        assert "/AABBC/x.pdb" in symbol_server_url(info)
 
 
 # ---------------------------------------------------------------------------
@@ -247,7 +247,7 @@ class TestFetchPdb:
 
     def test_downloads_on_cache_miss(self, tmp_path, monkeypatch):
         info = RsdsInfo(guid="AABB", age=1, pdb_name="test.pdb", pdb_path="test.pdb")
-        pdb_content = b"downloaded pdb data"
+        pdb_content = b"Microsoft C/C++ MSF 7.00\r\n" + b"downloaded pdb data"
 
         def fake_download(url):
             return pdb_content

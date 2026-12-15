@@ -2,19 +2,12 @@
 
 from __future__ import annotations
 
+import tree_sitter as ts
+
 from ._parser import apply_edits, node_text, parse
-from .prelude import ZERO_LITERALS, get_indent, negate_condition
+from .prelude import get_indent, is_zero, negate_condition
 
-
-def _is_zero(node) -> bool:
-    if node is None:
-        return False
-    if node.type == "number_literal":
-        return node_text(node) in ZERO_LITERALS
-    if node.type == "parenthesized_expression" and node.named_child_count == 1:
-        return _is_zero(node.named_children[0])
-    return False
-
+_is_zero = is_zero
 
 _ONE_LITERALS = frozenset({"1", "1U", "1u", "1L", "1l", "1UL", "1ul"})
 
@@ -27,14 +20,31 @@ def _is_one(node) -> bool:
     return False
 
 
-def _get_return_expr(return_stmt):
+_COMPARISON_OPS = frozenset({"<", ">", "<=", ">=", "==", "!="})
+
+
+def _is_already_boolean(node) -> bool:
+    """Check if a node's value is guaranteed boolean (0 or 1)."""
+    if node.type == "unary_expression":
+        op = node.child(0)
+        return op is not None and node_text(op) == "!"
+    if node.type == "binary_expression":
+        for c in node.children:
+            if c.type in _COMPARISON_OPS or c.type in ("&&", "||"):
+                return True
+    if node.type == "parenthesized_expression" and node.named_child_count > 0:
+        return _is_already_boolean(node.named_children[0])
+    return False
+
+
+def _get_return_expr(return_stmt) -> ts.Node | None:
     for child in return_stmt.named_children:
         if child.type != "return":
             return child
     return None
 
 
-def _extract_single_return(consequence):
+def _extract_single_return(consequence) -> ts.Node | None:
     if consequence is None:
         return None
     if consequence.type == "return_statement":
@@ -100,10 +110,16 @@ def simplify_returns(c_code: str) -> str:
         indent = get_indent(second_last, c_code)
 
         if if_one and trail_zero:
-            replacement = f"{indent}return {cond_text};"
+            if _is_already_boolean(cond_inner):
+                replacement = f"{indent}return {cond_text};"
+            else:
+                replacement = f"{indent}return ({cond_text}) != 0;"
         else:
-            negated = negate_condition(cond_text, cond_inner)
-            replacement = f"{indent}return {negated};"
+            if _is_already_boolean(cond_inner):
+                negated = negate_condition(cond_text, cond_inner)
+                replacement = f"{indent}return {negated};"
+            else:
+                replacement = f"{indent}return !({cond_text});"
 
         start = second_last.start_byte
         while start > 0 and c_code[start - 1] in (" ", "\t"):

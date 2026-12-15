@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Generator
 from pathlib import Path
+
+_log = logging.getLogger(__name__)
 
 import click
 
 from ghidra_decomp import __version__
 from ghidra_decomp.alloc_map import (
+    build_wrapper_entries,
     detect_wrappers_from_candidates,
-    resolve_wrappers,
     serialize_alloc_map,
 )
 from ghidra_decomp.artifacts import (
@@ -90,14 +94,19 @@ def write_indexes_and_manifest(
     total: int,
     allocators: dict | None,
     all_stack_entries: list[dict] | None = None,
+    all_pcode_calls: dict[str, list[dict]] | None = None,
+    strings: list[dict] | None = None,
+    symbols: list[dict] | None = None,
 ) -> None:
     """Write program-wide indexes, secondary products, and manifest."""
     from ghidra.framework import Application
 
-    strings = _extract_strings(program)
+    if strings is None:
+        strings = _extract_strings(program)
     imports = _extract_imports(program)
     exports = _extract_exports(program)
-    symbols = _extract_symbols(program)
+    if symbols is None:
+        symbols = _extract_symbols(program)
     types = _extract_types(program)
     sections = _extract_sections(program)
 
@@ -105,7 +114,7 @@ def write_indexes_and_manifest(
     separator = "\n" + ("/" * 80) + "\n\n"
     if combined:
 
-        def combined_chunks():
+        def combined_chunks() -> Generator[str, None, None]:
             for index, record in enumerate(records):
                 if index:
                     yield separator
@@ -136,16 +145,24 @@ def write_indexes_and_manifest(
         "counts": counts,
     }
 
-    callgraph = {
-        record["address"]: {
+    callgraph: dict[str, dict] = {}
+    for record in records:
+        addr = record["address"]
+        if addr in callgraph:
+            _log.warning(
+                "callgraph: duplicate address %s — %s skipped, keeping %s",
+                addr,
+                record["name"],
+                callgraph[addr]["name"],
+            )
+            continue
+        callgraph[addr] = {
             "name": record["name"],
             "address": record["address"],
             "calls": record["calls"],
             "called_by": record["called_by"],
             "address_taken": record.get("address_taken", False),
         }
-        for record in records
-    }
     xrefs = [ref for record in records for ref in record["references"]]
     xrefs.extend(_extract_unowned_references(program, xrefs))
 
@@ -188,7 +205,10 @@ def write_indexes_and_manifest(
         wrapper_db = detect_wrappers_from_candidates(
             wrapper_candidates, allocators or {}
         )
-        resolve_wrappers(all_alloc_entries, wrapper_db, allocators or {})
+        wrapper_entries = build_wrapper_entries(
+            all_pcode_calls or {}, wrapper_db, allocators or {}
+        )
+        all_alloc_entries.extend(wrapper_entries)
         alloc_map_data = serialize_alloc_map(
             all_alloc_entries, stack_entries=all_stack_entries or None
         )
@@ -330,10 +350,10 @@ def write_indexes_and_manifest(
             for path in indexed_paths
         },
     }
-    run_state_path = output / ".run-state.json"
-    run_state_path.unlink()
-    fsync_tree(output)
     atomic_write_json(output / "manifest.json", manifest)
+    run_state_path = output / ".run-state.json"
+    run_state_path.unlink(missing_ok=True)
+    fsync_tree(output)
 
     click.echo(
         f"Wrote {counts['successful']} functions, "

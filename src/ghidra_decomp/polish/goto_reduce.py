@@ -26,6 +26,8 @@ changes label visibility. Nothing is duplicated and no condition is mangled.
 
 from __future__ import annotations
 
+import tree_sitter as ts
+
 from ._parser import apply_edits, braces_balanced, node_text, parse
 from .prelude import negate_condition
 
@@ -37,7 +39,7 @@ def _goto_target(goto_node) -> str | None:
     return None
 
 
-def _sole_goto_consequence(if_node):
+def _sole_goto_consequence(if_node) -> ts.Node | None:
     """Return the goto_statement if the if's consequence is exactly one goto."""
     if if_node.child_by_field_name("alternative") is not None:
         return None
@@ -62,6 +64,17 @@ def _line_start(source: str, byte: int) -> int:
 
 def _indent(source: str, byte: int) -> str:
     return source[_line_start(source, byte) : byte]
+
+
+def _has_declaration(node) -> bool:
+    """Check if the node tree contains a declaration statement."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if n.type == "declaration":
+            return True
+        stack.extend(n.children)
+    return False
 
 
 def _reindent(text: str, pad: str = "  ") -> str:
@@ -118,6 +131,9 @@ def _collect_block_edits(block, source: str, edits: list) -> None:
             # output); wrapping it in a new block would produce garbage.
             continue
         else:
+            intervening_tree = parse(f"void _f(void) {{ {intervening} }}")
+            if _has_declaration(intervening_tree.root_node):
+                continue
             body = _reindent(intervening)
             replacement = f"{indent}if ({negated}) {{{body}{indent}}}\n"
 
@@ -143,7 +159,7 @@ def reduce_gotos(c_code: str) -> str:
 
     edits: list = []
 
-    def walk(node):
+    def walk(node) -> None:
         if node.type == "compound_statement":
             _collect_block_edits(node, c_code, edits)
         for child in node.children:

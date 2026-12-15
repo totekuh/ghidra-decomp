@@ -574,6 +574,38 @@ u32 f(void *obj) {
     assert "if (a)" in result
 
 
+def test_struct_field_collision_combined_mode():
+    code = (
+        P
+        + """\
+void FUN_001(void *param_1) {
+    int a = *(int *)((int)param_1 + 4);
+    int b = *(int *)((int)param_1 + 8);
+}
+void FUN_002(void *param_1) {
+    int x = *(int *)((int)param_1 + 12);
+    int y = *(int *)((int)param_1 + 16);
+}
+"""
+    )
+    result = synthesize_struct_fields(code)
+    assert "_struct_FUN_001_param_1" in result
+    assert "_struct_FUN_002_param_1" in result
+    assert "} _struct_param_1;" not in result
+
+
+def test_struct_field_single_function_no_scope():
+    result = _sf("""\
+u32 f(void *param_1) {
+    u32 a = *(int *)((int)param_1 + 4);
+    u32 b = *(int *)((int)param_1 + 8);
+    return a + b;
+}
+""")
+    assert "_struct_param_1" in result
+    assert "_struct_f_param_1" not in result
+
+
 # ── Compound assignment ─────────────────────────────────────────────
 
 
@@ -724,7 +756,7 @@ uint f(uint c) {
 }
 """
     result = _rs(code)
-    assert "return c;" in result
+    assert "return (c) != 0;" in result
     assert "if" not in result
 
 
@@ -738,7 +770,7 @@ uint f(uint c) {
 }
 """
     result = _rs(code)
-    assert "return !(c);" in result or "return !c;" in result
+    assert "return !(c);" in result
     assert "if" not in result
 
 
@@ -1055,8 +1087,8 @@ int f(long *param_1, int x) {
 """
     result = synthesize_vtables(code)
     assert result != code
-    assert "_vtable_param_1" in result
-    assert "_vobj_param_1" in result
+    assert "_vtable_f_param_1" in result
+    assert "_vobj_f_param_1" in result
     assert "->_vtable->vfunc_0x0" in result
     assert "->_vtable->vfunc_0x8" in result
     assert is_parseable(result)
@@ -1089,8 +1121,8 @@ int f(long *p1, long *p2, int x) {
 """
     result = synthesize_vtables(code)
     assert result != code
-    assert "_vtable_p1" in result
-    assert "_vtable_p2" in result
+    assert "_vtable_f_p1" in result
+    assert "_vtable_f_p2" in result
     assert "vfunc_0x0" in result
     assert "vfunc_0x8" in result
     assert "vfunc_0x10" in result
@@ -1155,8 +1187,8 @@ int FUN_00401d22(long *param_1,undefined8 *param_2,undefined4 param_3)
 """
     result = synthesize_vtables(code)
     assert result != code
-    assert "((_vobj_param_1 *)param_1)->_vtable->vfunc_0x0" in result
-    assert "((_vobj_param_1 *)param_1)->_vtable->vfunc_0x8" in result
+    assert "((_vobj_FUN_00401d22_param_1 *)param_1)->_vtable->vfunc_0x0" in result
+    assert "((_vobj_FUN_00401d22_param_1 *)param_1)->_vtable->vfunc_0x8" in result
     # param_2 only has 1 slot, should be untouched
     assert "(**(code **)*param_2)" in result
     assert is_parseable(result)

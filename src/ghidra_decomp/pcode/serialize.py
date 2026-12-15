@@ -46,7 +46,12 @@ def serialize_high_function_with_context(
                 "addr": addr,
                 "op": str(op.getMnemonic()),
                 "output": _varnode_ref(output, namer) if output is not None else None,
-                "inputs": [_varnode_ref(vn, namer) for vn in _op_inputs(op)],
+                "inputs": [
+                    _varnode_ref(vn, namer)
+                    if vn is not None
+                    else {"null": True, "size": 0}
+                    for vn in _op_inputs(op)
+                ],
             }
         )
 
@@ -65,6 +70,7 @@ def serialize_high_function_with_context(
         "schema_version": schema_version,
         "function": func.getName(),
         "entry": entry,
+        "has_no_return": bool(func.hasNoReturn()),
         "body_ranges": body_ranges,
         "arch": _arch(program),
         "ops": ops,

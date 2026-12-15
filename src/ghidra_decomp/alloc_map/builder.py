@@ -18,7 +18,6 @@ from .tracing import (
     _follow_output,
     _resolve_callee,
     _resolve_size,
-    _serialize_call_args,
 )
 from .wrappers import _alloc_reaches_return_register
 
@@ -50,19 +49,9 @@ def build_alloc_entries(
 
         callee_name, callee_addr = _resolve_callee(op, program, fm)
 
-        # Look up allocator spec: exact match first, then fallback heuristic
-        size_spec: dict[str, Any] | None = None
-        is_allocator = False
-        if callee_name is not None:
-            if callee_name in allocators:
-                is_allocator = True
-                size_spec = allocators[callee_name]
-            elif "alloc" in callee_name.lower():
-                is_allocator = True
-                size_spec = None
-
-        if not is_allocator:
+        if callee_name is None or callee_name not in allocators:
             continue
+        size_spec = allocators[callee_name]
 
         inputs = op_inputs(op)
         size_info = _resolve_size(inputs, size_spec, namer)
@@ -87,12 +76,6 @@ def build_alloc_entries(
         except Exception:
             logger.warning("failed to get alloc call seqnum", exc_info=True)
 
-        # For heuristic-matched callees, stash serialized args so the
-        # wrapper post-pass can resolve the size without live Ghidra objects.
-        call_args: list[dict[str, Any]] | None = None
-        if is_allocator and callee_name not in allocators:
-            call_args = _serialize_call_args(inputs, namer)
-
         entry: dict[str, Any] = {
             "function": func_name,
             "function_addr": func_addr,
@@ -115,8 +98,6 @@ def build_alloc_entries(
             and _alloc_reaches_return_register(entry, ops_raw)
         ):
             entry["returns"]["returned"] = True
-        if call_args is not None:
-            entry["_call_args"] = call_args
         entries.append(entry)
 
     return entries

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ._parser import apply_edits, node_text, parse
-from .prelude import has_call_expression, line_byte_range
+from .prelude import line_byte_range
 
 
 def _is_volatile(decl_node) -> bool:
@@ -31,7 +33,7 @@ def _is_address_of(node) -> bool:
     return False
 
 
-def _find_local_declarations(body) -> list[tuple[str, object, int | None]]:
+def _find_local_declarations(body) -> list[tuple[str, Any, int | None]]:
     """Return (var_name, declaration_node, declarator_index) for each local."""
     results = []
     for child in body.children:
@@ -104,7 +106,7 @@ def _is_read(node, var_name: str) -> bool:
         if decl is not None and decl.id == node.id:
             return False
 
-    return parent.type != "declaration"
+    return bool(parent.type != "declaration")
 
 
 def _count_reads(root, var_name: str) -> int:
@@ -116,6 +118,19 @@ def _count_reads(root, var_name: str) -> int:
             count += 1
         stack.extend(n.children)
     return count
+
+
+def _has_side_effect(node) -> bool:
+    """Check if a node contains side effects (calls, ++/--, assignments)."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if n.type in ("call_expression", "update_expression"):
+            return True
+        if n.type == "assignment_expression":
+            return True
+        stack.extend(n.children)
+    return False
 
 
 def eliminate_dead_variables(c_code: str) -> str:
@@ -149,7 +164,7 @@ def eliminate_dead_variables(c_code: str) -> str:
                         break
                 if expr is not None:
                     rhs = expr.child_by_field_name("right")
-                    if rhs is not None and has_call_expression(rhs):
+                    if rhs is not None and _has_side_effect(rhs):
                         rhs_text = node_text(rhs)
                         start, end = line_byte_range(assign_stmt, c_code)
                         indent = c_code[start : assign_stmt.start_byte]
@@ -159,8 +174,19 @@ def eliminate_dead_variables(c_code: str) -> str:
                         edits.append((start, end, ""))
 
             if declarator_idx is None:
+                init_expr: Any = None
+                for sub in decl_node.children:
+                    if sub.type == "init_declarator":
+                        init_val = sub.child_by_field_name("value")
+                        if init_val is not None and _has_side_effect(init_val):
+                            init_expr = init_val
+                        break
                 start, end = line_byte_range(decl_node, c_code)
-                edits.append((start, end, ""))
+                if init_expr is not None:
+                    indent = c_code[start : decl_node.start_byte]
+                    edits.append((start, end, indent + node_text(init_expr) + ";\n"))
+                else:
+                    edits.append((start, end, ""))
 
     if not edits:
         return c_code

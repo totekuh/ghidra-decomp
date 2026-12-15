@@ -343,9 +343,12 @@ class TestErrorHandling:
             assert meta["num_functions"] == 0 or meta["format"] == "Raw Binary"
         else:
             output = result.stdout + result.stderr
-            assert (
-                "Ghidra could not identify" in output and "Pass --language" in output
-            ), f"unexpected invalid-input failure:\n{output}"
+            assert "Ghidra could not identify" in output, (
+                f"unexpected invalid-input failure:\n{output}"
+            )
+            assert "Pass --language" in output, (
+                f"unexpected invalid-input failure:\n{output}"
+            )
 
     def test_bad_base_addr(self, tmp_path):
         """Invalid --base-addr should fail with a clear error."""

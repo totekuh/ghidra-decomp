@@ -6,14 +6,16 @@ import logging
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
 
 import click
 
 from ghidra_decomp.alloc_map import (
     build_alloc_entries,
     build_stack_alloc_entries,
-    build_wrapper_candidate,
+    build_wrapper_candidate_from_ops,
 )
+from ghidra_decomp.alloc_map.tracing import _follow_output
 from ghidra_decomp.artifacts import SCHEMA_VERSION
 from ghidra_decomp.decompiler.constants import (
     STATUS_FAILED,
@@ -21,6 +23,8 @@ from ghidra_decomp.decompiler.constants import (
     STATUS_SUCCESS,
 )
 from ghidra_decomp.pcode import (
+    CALL_OPS,
+    VarnodeNamer,
     _resolve_indirect_calls,
     serialize_high_function_with_context,
 )
@@ -151,7 +155,8 @@ def _decompile_one(
     """Decompile one function: outcome, error, C output, locals, pcode, alloc entries, wrapper info, indirect calls, stack entries."""
     try:
         result = decomp.decompileFunction(func, timeout, monitor)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
+        logger.warning("decompileFunction raised for %s", func.getName(), exc_info=True)
         return STATUS_FAILED, f"exception: {e}", "", [], None, None, None, [], None
 
     locals_ = _high_function_locals(result)
@@ -164,7 +169,7 @@ def _decompile_one(
                     list(hf.getPcodeOps()), program
                 )
         except Exception:
-            logger.debug(
+            logger.warning(
                 "CALLIND resolution failed for %s", func.getName(), exc_info=True
             )
     pcode_payload: dict | None = None
@@ -206,7 +211,7 @@ def _decompile_one(
     error = (
         result.getErrorMessage() if result is not None else None
     ) or "decompilation did not complete"
-    status = STATUS_FAILED if _is_timeout_error(error) else STATUS_FALLBACK
+    status = STATUS_FAILED
     return (
         status,
         str(error),
@@ -237,7 +242,10 @@ def _serialize_pcode(
         payload, namer, ops_raw = serialize_high_function_with_context(
             high_function, func, program, schema_version=SCHEMA_VERSION
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
+        logger.warning(
+            "pcode serialization failed for %s", func.getName(), exc_info=True
+        )
         return (
             {
                 "function": func.getName(),
@@ -259,16 +267,16 @@ def _serialize_pcode(
         except Exception:
             logger.warning("alloc-map failed for %s", func.getName(), exc_info=True)
             alloc_entries = None
-        if alloc_entries:
-            try:
-                wrapper_candidate = build_wrapper_candidate(
-                    alloc_entries, ops_raw, allocators or {}
-                )
-            except Exception:
-                logger.warning(
-                    "wrapper detection failed for %s", func.getName(), exc_info=True
-                )
-                wrapper_candidate = None
+        try:
+            wrapper_candidate = build_wrapper_candidate_from_ops(ops_raw, program)
+        except Exception:
+            logger.warning(
+                "wrapper detection failed for %s", func.getName(), exc_info=True
+            )
+            wrapper_candidate = None
+
+    if alloc_map and namer is not None and ops_raw is not None and payload is not None:
+        _enrich_calls_with_stores(payload, ops_raw, namer, program)
 
     if alloc_map:
         try:
@@ -279,6 +287,46 @@ def _serialize_pcode(
             )
 
     return payload, alloc_entries, wrapper_candidate, stack_entries
+
+
+def _enrich_calls_with_stores(
+    payload: dict,
+    ops_raw: list,
+    namer: VarnodeNamer,
+    program: Any,
+) -> None:
+    """Attach store/forward/return data to each serialized call record."""
+    function_manager = getattr(program, "getFunctionManager", None)
+    fm = function_manager() if function_manager is not None else None
+    calls = payload.get("calls", [])
+    if not calls:
+        return
+    op_by_seq: dict[int, Any] = {}
+    for seq, op in enumerate(ops_raw):
+        mnemonic = str(op.getMnemonic())
+        if mnemonic in CALL_OPS:
+            op_by_seq[seq] = op
+    for call_record in calls:
+        seq = call_record.get("seq")
+        if seq is None:
+            continue
+        op = op_by_seq.get(seq)
+        if op is None:
+            continue
+        output_vn = op.getOutput()
+        if output_vn is None:
+            continue
+        try:
+            stores, passed_to, returned = _follow_output(
+                output_vn, ops_raw, namer, program, fm, seq
+            )
+            call_record["_stores"] = stores
+            call_record["_passed_to"] = passed_to
+            call_record["_returned"] = returned
+        except Exception:
+            logger.warning(
+                "store tracing failed for call at seq %d", seq, exc_info=True
+            )
 
 
 def _high_function_locals(result) -> list[dict]:
@@ -343,10 +391,12 @@ def _decompile_functions(
     opened: list = []
     opened_lock = threading.Lock()
 
-    def interface():
+    def interface() -> tuple[Any, Any]:
         existing = getattr(local, "decomp", None)
         if existing is None:
             existing = DecompInterface()
+            with opened_lock:
+                opened.append(existing)
             existing.openProgram(program)
             options = DecompileOptions()
             options.grabFromProgram(program)
@@ -355,11 +405,9 @@ def _decompile_functions(
             existing.setOptions(options)
             local.decomp = existing
             local.monitor = ConsoleTaskMonitor()
-            with opened_lock:
-                opened.append(existing)
         return existing, local.monitor
 
-    def work(func):
+    def work(func) -> tuple[str, Any]:
         decomp, monitor = interface()
         return (
             func.getEntryPoint().toString(),
@@ -394,18 +442,63 @@ def _decompile_functions(
                 functions, label="Decompiling", show_pos=True
             ) as bar:
                 for func in bar:
-                    address, outcome = work(func)
+                    try:
+                        address, outcome = work(func)
+                    except Exception as exc:
+                        address = func.getEntryPoint().toString()
+                        logger.warning(
+                            "worker raised for %s",
+                            address,
+                            exc_info=True,
+                        )
+                        outcome = (
+                            STATUS_FAILED,
+                            f"worker exception: {exc}",
+                            "",
+                            [],
+                            None,
+                            None,
+                            None,
+                            [],
+                            None,
+                        )
                     results[address] = outcome
         else:
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                pending = [pool.submit(work, func) for func in functions]
-                with click.progressbar(
-                    length=len(pending), label="Decompiling", show_pos=True
-                ) as bar:
-                    for future in as_completed(pending):
-                        address, outcome = future.result()
-                        results[address] = outcome
-                        bar.update(1)
+                future_to_addr = {}
+                for func in functions:
+                    f = pool.submit(work, func)
+                    future_to_addr[f] = func.getEntryPoint().toString()
+                try:
+                    with click.progressbar(
+                        length=len(future_to_addr), label="Decompiling", show_pos=True
+                    ) as bar:
+                        for future in as_completed(future_to_addr):
+                            try:
+                                address, outcome = future.result()
+                            except Exception as exc:
+                                address = future_to_addr[future]
+                                logger.warning(
+                                    "worker future raised for %s",
+                                    address,
+                                    exc_info=True,
+                                )
+                                outcome = (
+                                    STATUS_FAILED,
+                                    f"worker exception: {exc}",
+                                    "",
+                                    [],
+                                    None,
+                                    None,
+                                    None,
+                                    [],
+                                    None,
+                                )
+                            results[address] = outcome
+                            bar.update(1)
+                except (Exception, KeyboardInterrupt):
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
     finally:
         for decomp in opened:
             decomp.dispose()

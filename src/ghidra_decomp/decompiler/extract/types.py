@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+
 from ghidra_decomp.decompiler.constants import TYPE_USAGE_LIMIT
+
+_log = logging.getLogger(__name__)
 
 
 def _category_path(dt) -> str:
@@ -10,7 +14,7 @@ def _category_path(dt) -> str:
     category = dt.getCategoryPath()
     if category is None:
         return "/"
-    return category.getPath()
+    return str(category.getPath())
 
 
 def _alignment_record(dt, composite) -> dict:
@@ -144,77 +148,94 @@ def _extract_types(program) -> list[dict]:
         if isinstance(dt, BuiltInDataType):
             continue
 
-        if isinstance(dt, Structure):
-            specific = {
-                "kind": "struct",
-                "size": dt.getLength(),
-                "fields": [
-                    {
-                        "name": comp.getFieldName() or f"field_0x{comp.getOffset():x}",
-                        "type": comp.getDataType().getName(),
-                        "offset": comp.getOffset(),
-                        "size": comp.getLength(),
-                    }
-                    for comp in dt.getComponents()
-                ],
-            }
+        try:
+            if isinstance(dt, Structure):
+                specific = {
+                    "kind": "struct",
+                    "size": dt.getLength(),
+                    "fields": [
+                        {
+                            "name": comp.getFieldName()
+                            or f"field_0x{comp.getOffset():x}",
+                            "type": comp.getDataType().getName()
+                            if comp.getDataType() is not None
+                            else "unknown",
+                            "offset": comp.getOffset(),
+                            "size": comp.getLength(),
+                        }
+                        for comp in dt.getComponents()
+                    ],
+                }
 
-        elif isinstance(dt, Union):
-            specific = {
-                "kind": "union",
-                "size": dt.getLength(),
-                "fields": [
-                    {
-                        "name": comp.getFieldName() or f"field_{comp.getOrdinal()}",
-                        "type": comp.getDataType().getName(),
-                        "size": comp.getLength(),
-                    }
-                    for comp in dt.getComponents()
-                ],
-            }
+            elif isinstance(dt, Union):
+                specific = {
+                    "kind": "union",
+                    "size": dt.getLength(),
+                    "fields": [
+                        {
+                            "name": comp.getFieldName() or f"field_{comp.getOrdinal()}",
+                            "type": comp.getDataType().getName()
+                            if comp.getDataType() is not None
+                            else "unknown",
+                            "size": comp.getLength(),
+                        }
+                        for comp in dt.getComponents()
+                    ],
+                }
 
-        elif isinstance(dt, Enum):
-            specific = {
-                "kind": "enum",
-                "size": dt.getLength(),
-                "members": {name: dt.getValue(name) for name in dt.getNames()},
-            }
+            elif isinstance(dt, Enum):
+                specific = {
+                    "kind": "enum",
+                    "size": dt.getLength(),
+                    "members": {name: dt.getValue(name) for name in dt.getNames()},
+                }
 
-        elif isinstance(dt, TypeDef):
-            base = dt.getBaseDataType()
-            specific = {
-                "kind": "typedef",
-                "base_type": base.getName() if base else "unknown",
-            }
+            elif isinstance(dt, TypeDef):
+                base = dt.getBaseDataType()
+                specific = {
+                    "kind": "typedef",
+                    "base_type": base.getName() if base else "unknown",
+                }
 
-        elif isinstance(dt, FunctionDefinition):
-            ret = dt.getReturnType()
-            specific = {
-                "kind": "function_pointer",
-                "return_type": ret.getName() if ret else "void",
-                "params": [
-                    {"type": arg.getDataType().getName(), "name": arg.getName()}
-                    for arg in dt.getArguments()
-                ],
-            }
+            elif isinstance(dt, FunctionDefinition):
+                ret = dt.getReturnType()
+                specific = {
+                    "kind": "function_pointer",
+                    "return_type": ret.getName() if ret else "void",
+                    "params": [
+                        {
+                            "type": arg.getDataType().getName()
+                            if arg.getDataType() is not None
+                            else "unknown",
+                            "name": arg.getName(),
+                        }
+                        for arg in dt.getArguments()
+                    ],
+                }
 
-        else:
-            continue
+            else:
+                continue
 
-        path = dt.getPathName()
-        composite = dt if isinstance(dt, Composite) else None
-        result.append(
-            {
-                **specific,
-                "name": dt.getName(),
-                "path": path,
-                "category_path": _category_path(dt),
-                "alignment": _alignment_record(dt, composite),
-                "packing": _packing_record(composite),
-                "source_archive": _source_archive_record(dt),
-                **_type_usage(usage.get(path, [])),
-            }
-        )
+            path = dt.getPathName()
+            composite = dt if isinstance(dt, Composite) else None
+            result.append(
+                {
+                    **specific,
+                    "name": dt.getName(),
+                    "path": path,
+                    "category_path": _category_path(dt),
+                    "alignment": _alignment_record(dt, composite),
+                    "packing": _packing_record(composite),
+                    "source_archive": _source_archive_record(dt),
+                    **_type_usage(usage.get(path, [])),
+                }
+            )
+        except Exception:  # noqa: BLE001
+            _log.warning(
+                "failed to extract type %s, skipping",
+                dt.getName() if dt is not None else "<unknown>",
+                exc_info=True,
+            )
 
     result.sort(key=lambda record: record["path"])
     return result

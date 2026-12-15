@@ -24,10 +24,10 @@ from ghidra_decomp.alloc_map import (
     DEFAULT_ALLOCATORS,
     build_alloc_entries,
     build_stack_alloc_entries,
-    build_wrapper_candidate,
+    build_wrapper_candidate_from_ops,
+    build_wrapper_entries,
     detect_wrappers_from_candidates,
     load_allocators,
-    resolve_wrappers,
     serialize_alloc_map,
 )
 from ghidra_decomp.pcode import VarnodeNamer
@@ -261,8 +261,8 @@ def test_non_allocator_ignored():
     assert entries == []
 
 
-def test_fallback_heuristic():
-    """A callee named 'custom_alloc_buffer' matches the alloc heuristic."""
+def test_non_catalog_callee_skipped():
+    """A callee not in catalog produces no entry, even if name contains 'alloc'."""
     target = _callee_addr("custom_alloc_buffer", "00408000")
     output = FakeVarnode(0x200)
     call = FakeOp("CALL", output, [target, const(128)])
@@ -279,9 +279,7 @@ def test_fallback_heuristic():
             namer.id_for(inp)
 
     entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, [call])
-    assert len(entries) == 1
-    assert entries[0]["callee"] == "custom_alloc_buffer"
-    assert entries[0]["size_expr"] == "unknown"
+    assert entries == []
 
 
 def test_no_allocs_empty():
@@ -645,9 +643,7 @@ def test_memcpy_not_treated_as_allocator():
 
 
 def test_dealloc_not_treated_as_allocator():
-    """'dealloc' contains 'alloc' but the heuristic should still match it —
-    this tests that the heuristic fires on substring match.  The consumer
-    decides whether to trust it."""
+    """'dealloc' is not in the catalog — no entry produced."""
     target = _callee_addr("dealloc", "00405300")
     output = FakeVarnode(0x200)
     call = FakeOp("CALL", output, [target, FakeVarnode(0x100, space="register")])
@@ -663,9 +659,7 @@ def test_dealloc_not_treated_as_allocator():
     namer.id_for(output)
 
     entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, [call])
-    # 'dealloc' contains 'alloc' → heuristic fires, entry with unknown size
-    assert len(entries) == 1
-    assert entries[0]["size_expr"] == "unknown"
+    assert entries == []
 
 
 def test_unresolved_callee_produces_no_entry():
@@ -807,12 +801,19 @@ def test_serialize_alloc_map_empty():
 
 
 def _build_wrapper(
-    ops, func_name="safe_malloc", callee_name="calloc", callee_addr="00406240"
+    ops,
+    func_name="safe_malloc",
+    callee_name="calloc",
+    callee_addr="00406240",
+    extra_functions=None,
 ):
     """Build alloc entries + detect wrapper info for a wrapper function."""
     hf = fake_high_function(ops)
     func = fake_func(name=func_name)
-    program = _program_with_function(callee_name, callee_addr)
+    functions = {callee_addr: SimpleNamespace(getName=lambda n=callee_name: n)}
+    if extra_functions:
+        functions.update(extra_functions)
+    program = fake_program(functions=functions)
     namer = VarnodeNamer()
     for op in ops:
         out = op.getOutput()
@@ -822,7 +823,7 @@ def _build_wrapper(
             if inp is not None and not inp.isConstant():
                 namer.id_for(inp)
     entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, ops)
-    cand = build_wrapper_candidate(entries, ops, DEFAULT_ALLOCATORS)
+    cand = build_wrapper_candidate_from_ops(ops, program)
     wrapper = None
     if cand is not None:
         db = detect_wrappers_from_candidates({func_name: cand}, DEFAULT_ALLOCATORS)
@@ -926,12 +927,8 @@ def test_two_path_wrapper_detected():
     ret = FakeOp("RETURN", None, [const(0), merged])
     ops = [call1, call2, phi, ret]
 
-    hf = fake_high_function(ops)
-    func = fake_func(name="two_path_alloc")
     program = _multi_program()
-    namer = _namer_for(ops)
-    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, ops)
-    cand = build_wrapper_candidate(entries, ops, DEFAULT_ALLOCATORS)
+    cand = build_wrapper_candidate_from_ops(ops, program)
     assert cand is not None
     assert len(cand["calls"]) == 2
 
@@ -943,7 +940,7 @@ def test_two_path_wrapper_detected():
 
 
 def test_same_size_fallback_is_wrapper():
-    """Two same-allocator calls with the same size param → wrapper (sizes match)."""
+    """Two same-allocator calls with the same size param is a wrapper."""
     param_n = FakeVarnode(0x100, space="register")
     malloc_target = _callee_addr("malloc", "00406230")
     out1 = FakeVarnode(0x200)
@@ -954,12 +951,8 @@ def test_same_size_fallback_is_wrapper():
     ret2 = FakeOp("RETURN", None, [const(0), out2])
     ops = [call1, ret1, call2, ret2]
 
-    hf = fake_high_function(ops)
-    func = fake_func(name="fallback_alloc")
     program = _program_with_function("malloc", "00406230")
-    namer = _namer_for(ops)
-    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, ops)
-    cand = build_wrapper_candidate(entries, ops, DEFAULT_ALLOCATORS)
+    cand = build_wrapper_candidate_from_ops(ops, program)
     assert cand is not None
 
     db = detect_wrappers_from_candidates({"fallback_alloc": cand}, DEFAULT_ALLOCATORS)
@@ -967,7 +960,7 @@ def test_same_size_fallback_is_wrapper():
 
 
 def test_not_wrapper_fallback_arithmetic():
-    """Second call sizes with arithmetic (n/2) → rejected (tricky_alloc shape)."""
+    """Second call sizes with arithmetic (n/2) — rejected (tricky_alloc shape)."""
     param_n = FakeVarnode(0x100, space="register")
     malloc_target = _callee_addr("malloc", "00406230")
     out1 = FakeVarnode(0x200)
@@ -980,18 +973,14 @@ def test_not_wrapper_fallback_arithmetic():
     ret2 = FakeOp("RETURN", None, [const(0), out2])
     ops = [call1, ret1, div, call2, ret2]
 
-    hf = fake_high_function(ops)
-    func = fake_func(name="tricky_alloc")
     program = _program_with_function("malloc", "00406230")
-    namer = _namer_for(ops)
-    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, ops)
-    cand = build_wrapper_candidate(entries, ops, DEFAULT_ALLOCATORS)
+    cand = build_wrapper_candidate_from_ops(ops, program)
     db = detect_wrappers_from_candidates({"tricky_alloc": cand}, DEFAULT_ALLOCATORS)
     assert "tricky_alloc" not in db
 
 
 def test_not_wrapper_different_size_params():
-    """Two calls with different size params → rejected (sizes disagree)."""
+    """Two calls with different size params — rejected (sizes disagree)."""
     param_n = FakeVarnode(0x100, space="register")
     param_m = FakeVarnode(0x110, space="register")
     malloc_target = _callee_addr("malloc", "00406230")
@@ -1003,12 +992,8 @@ def test_not_wrapper_different_size_params():
     ret2 = FakeOp("RETURN", None, [const(0), out2])
     ops = [call1, ret1, call2, ret2]
 
-    hf = fake_high_function(ops)
-    func = fake_func(name="pick_alloc")
     program = _program_with_function("malloc", "00406230")
-    namer = _namer_for(ops)
-    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, ops)
-    cand = build_wrapper_candidate(entries, ops, DEFAULT_ALLOCATORS)
+    cand = build_wrapper_candidate_from_ops(ops, program)
     db = detect_wrappers_from_candidates({"pick_alloc": cand}, DEFAULT_ALLOCATORS)
     assert "pick_alloc" not in db
 
@@ -1038,11 +1023,6 @@ def test_two_path_wrapper_resolves_call_site():
     )
     two_ret2 = FakeOp("RETURN", None, [const(0), two_out2])
 
-    caller_out = FakeVarnode(0x500)
-    caller_call = FakeOp(
-        "CALL", caller_out, [_callee_addr("two_path_alloc", "00408003"), const(200)]
-    )
-
     program = fake_program(
         functions={
             "00406230": SimpleNamespace(getName=lambda: "malloc"),
@@ -1059,11 +1039,7 @@ def test_two_path_wrapper_resolves_call_site():
         ("logged_malloc", [logged_call, logged_ret]),
         ("two_path_alloc", [two_call1, two_ret1, two_call2, two_ret2]),
     ):
-        hf = fake_high_function(ops)
-        func = fake_func(name=name)
-        namer = _namer_for(ops)
-        entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, ops)
-        cand = build_wrapper_candidate(entries, ops, DEFAULT_ALLOCATORS)
+        cand = build_wrapper_candidate_from_ops(ops, program)
         if cand is not None:
             candidates[name] = cand
 
@@ -1072,14 +1048,18 @@ def test_two_path_wrapper_resolves_call_site():
     assert "logged_malloc" in db
     assert "two_path_alloc" in db
 
-    # Caller: two_path_alloc(200)
-    hf = fake_high_function([caller_call])
-    func = fake_func(name="use_two_path")
-    namer = _namer_for([caller_call])
-    entries = build_alloc_entries(
-        hf, func, program, namer, DEFAULT_ALLOCATORS, [caller_call]
-    )
-    entries = resolve_wrappers(entries, db, DEFAULT_ALLOCATORS)
+    caller_calls = {
+        "00600000": [
+            _make_pcode_call(
+                "two_path_alloc",
+                "00408003",
+                [{"const": 200, "size": 4}],
+                function_name="use_two_path",
+            ),
+        ]
+    }
+    entries = build_wrapper_entries(caller_calls, db, DEFAULT_ALLOCATORS)
+    assert len(entries) == 1
     e = entries[0]
     assert e["callee"] == "two_path_alloc"
     assert e["size"] == 200
@@ -1101,24 +1081,35 @@ def test_not_wrapper_no_return():
     assert wrapper is None
 
 
-# ── wrapper resolution (post-pass) ──────────────────────────────────────
+# ── wrapper resolution (post-pass via serialized pcode calls) ─────────
 
 
-def test_resolve_wrapper_const():
+def _make_pcode_call(callee, callee_addr, args, seq=1, function_name="caller"):
+    """Build a serialized pcode call dict matching analysis.py _calls() format."""
+    return {
+        "seq": seq,
+        "op": "CALL",
+        "callee": callee,
+        "callee_addr": callee_addr,
+        "has_no_return": False,
+        "args": args,
+        "arg_types": [None] * len(args),
+        "return_type": None,
+        "_function_name": function_name,
+    }
+
+
+def test_build_wrapper_entries_const():
     """Call to safe_malloc(256) resolves to size=256 through wrapper."""
-    entry = {
-        "function": "use_buffer",
-        "function_addr": "00500000",
-        "callee": "safe_malloc",
-        "callee_addr": "00400100",
-        "call_seq": 1,
-        "size": None,
-        "size_expr": "unknown",
-        "size_vn": None,
-        "unwrapped_via": None,
-        "stores": [],
-        "returns": {"output_vn": "v0", "passed_to": [], "returned": False},
-        "_call_args": [{"const": 256}],
+    calls = {
+        "00500000": [
+            _make_pcode_call(
+                "safe_malloc",
+                "00400100",
+                [{"const": 256, "size": 4}],
+                function_name="use_buffer",
+            ),
+        ]
     }
     wrapper_db = {
         "safe_malloc": {
@@ -1128,28 +1119,26 @@ def test_resolve_wrapper_const():
             "chain": ["calloc"],
         },
     }
-    resolve_wrappers([entry], wrapper_db, DEFAULT_ALLOCATORS)
-    assert entry["size"] == 256
-    assert entry["size_expr"] == "const"
-    assert entry["unwrapped_via"] == "safe_malloc -> calloc"
-    assert "_call_args" not in entry
+    entries = build_wrapper_entries(calls, wrapper_db, DEFAULT_ALLOCATORS)
+    assert len(entries) == 1
+    assert entries[0]["size"] == 256
+    assert entries[0]["size_expr"] == "const"
+    assert entries[0]["unwrapped_via"] == "safe_malloc -> calloc"
+    assert entries[0]["function"] == "use_buffer"
+    assert entries[0]["function_addr"] == "00500000"
 
 
-def test_resolve_wrapper_variable():
+def test_build_wrapper_entries_variable():
     """Call to safe_malloc(len) resolves to variable size through wrapper."""
-    entry = {
-        "function": "copy_data",
-        "function_addr": "00500100",
-        "callee": "safe_malloc",
-        "callee_addr": "00400100",
-        "call_seq": 1,
-        "size": None,
-        "size_expr": "unknown",
-        "size_vn": None,
-        "unwrapped_via": None,
-        "stores": [],
-        "returns": {"output_vn": "v0", "passed_to": [], "returned": False},
-        "_call_args": [{"vn": "v5"}],
+    calls = {
+        "00500100": [
+            _make_pcode_call(
+                "safe_malloc",
+                "00400100",
+                [{"vn": "v5", "size": 4, "space": "register"}],
+                function_name="copy_data",
+            ),
+        ]
     }
     wrapper_db = {
         "safe_malloc": {
@@ -1159,28 +1148,25 @@ def test_resolve_wrapper_variable():
             "chain": ["calloc"],
         },
     }
-    resolve_wrappers([entry], wrapper_db, DEFAULT_ALLOCATORS)
-    assert entry["size"] is None
-    assert entry["size_expr"] == "variable"
-    assert entry["size_vn"] == "v5"
-    assert entry["unwrapped_via"] == "safe_malloc -> calloc"
+    entries = build_wrapper_entries(calls, wrapper_db, DEFAULT_ALLOCATORS)
+    assert len(entries) == 1
+    assert entries[0]["size"] is None
+    assert entries[0]["size_expr"] == "variable"
+    assert entries[0]["size_vn"] == "v5"
+    assert entries[0]["unwrapped_via"] == "safe_malloc -> calloc"
 
 
-def test_resolve_wrapper_chain():
-    """opt_malloc(128) → safe_malloc → calloc resolves through 2-level chain."""
-    entry = {
-        "function": "use_opt",
-        "function_addr": "00500200",
-        "callee": "opt_malloc",
-        "callee_addr": "00400200",
-        "call_seq": 1,
-        "size": None,
-        "size_expr": "unknown",
-        "size_vn": None,
-        "unwrapped_via": None,
-        "stores": [],
-        "returns": {"output_vn": "v0", "passed_to": [], "returned": False},
-        "_call_args": [{"const": 128}],
+def test_build_wrapper_entries_chain():
+    """opt_malloc(128) -> safe_malloc -> calloc resolves through 2-level chain."""
+    calls = {
+        "00500200": [
+            _make_pcode_call(
+                "opt_malloc",
+                "00400200",
+                [{"const": 128, "size": 4}],
+                function_name="use_opt",
+            ),
+        ]
     }
     wrapper_db = {
         "opt_malloc": {
@@ -1196,27 +1182,24 @@ def test_resolve_wrapper_chain():
             "chain": ["calloc"],
         },
     }
-    resolve_wrappers([entry], wrapper_db, DEFAULT_ALLOCATORS)
-    assert entry["size"] == 128
-    assert entry["size_expr"] == "const"
-    assert entry["unwrapped_via"] == "opt_malloc -> safe_malloc -> calloc"
+    entries = build_wrapper_entries(calls, wrapper_db, DEFAULT_ALLOCATORS)
+    assert len(entries) == 1
+    assert entries[0]["size"] == 128
+    assert entries[0]["size_expr"] == "const"
+    assert entries[0]["unwrapped_via"] == "opt_malloc -> safe_malloc -> calloc"
 
 
-def test_resolve_wrapper_product():
+def test_build_wrapper_entries_product():
     """safe_calloc(10, 4) resolves to size=40, product."""
-    entry = {
-        "function": "use_safe_calloc",
-        "function_addr": "00500300",
-        "callee": "safe_calloc",
-        "callee_addr": "00400300",
-        "call_seq": 1,
-        "size": None,
-        "size_expr": "unknown",
-        "size_vn": None,
-        "unwrapped_via": None,
-        "stores": [],
-        "returns": {"output_vn": "v0", "passed_to": [], "returned": False},
-        "_call_args": [{"const": 10}, {"const": 4}],
+    calls = {
+        "00500300": [
+            _make_pcode_call(
+                "safe_calloc",
+                "00400300",
+                [{"const": 10, "size": 4}, {"const": 4, "size": 4}],
+                function_name="use_safe_calloc",
+            ),
+        ]
     }
     wrapper_db = {
         "safe_calloc": {
@@ -1226,109 +1209,56 @@ def test_resolve_wrapper_product():
             "chain": ["calloc"],
         },
     }
-    resolve_wrappers([entry], wrapper_db, DEFAULT_ALLOCATORS)
-    assert entry["size"] == 40
-    assert entry["size_expr"] == "product"
-    assert entry["unwrapped_via"] == "safe_calloc -> calloc"
+    entries = build_wrapper_entries(calls, wrapper_db, DEFAULT_ALLOCATORS)
+    assert len(entries) == 1
+    assert entries[0]["size"] == 40
+    assert entries[0]["size_expr"] == "product"
+    assert entries[0]["unwrapped_via"] == "safe_calloc -> calloc"
 
 
-def test_resolve_no_unwrap_for_direct():
-    """Direct malloc entry has unwrapped_via=null, no _call_args."""
-    entry = {
-        "function": "test_func",
-        "function_addr": "00500000",
-        "callee": "malloc",
-        "callee_addr": "00406230",
-        "call_seq": 1,
-        "size": 64,
-        "size_expr": "const",
-        "size_vn": None,
-        "unwrapped_via": None,
-        "stores": [],
-        "returns": {"output_vn": "v0", "passed_to": [], "returned": False},
+def test_build_wrapper_entries_catalog_callee_skipped():
+    """Direct malloc calls don't produce wrapper entries."""
+    calls = {
+        "00500000": [
+            _make_pcode_call(
+                "malloc",
+                "00406230",
+                [{"const": 64, "size": 4}],
+                function_name="test_func",
+            ),
+        ]
     }
-    resolve_wrappers([entry], {}, DEFAULT_ALLOCATORS)
-    assert entry["unwrapped_via"] is None
-    assert "_call_args" not in entry
+    entries = build_wrapper_entries(calls, {}, DEFAULT_ALLOCATORS)
+    assert entries == []
 
 
-def test_resolve_no_unwrap_for_unknown_heuristic():
-    """Heuristic-matched callee not in wrapper_db → stays unknown."""
-    entry = {
-        "function": "caller",
-        "function_addr": "00500000",
-        "callee": "tricky_alloc",
-        "callee_addr": "00400500",
-        "call_seq": 1,
-        "size": None,
-        "size_expr": "unknown",
-        "size_vn": None,
-        "unwrapped_via": None,
-        "stores": [],
-        "returns": {"output_vn": "v0", "passed_to": [], "returned": False},
-        "_call_args": [{"const": 512}],
+def test_build_wrapper_entries_no_match():
+    """Calls to functions not in wrapper_db produce nothing."""
+    calls = {
+        "00500000": [
+            _make_pcode_call(
+                "tricky_alloc",
+                "00400500",
+                [{"const": 512, "size": 4}],
+                function_name="caller",
+            ),
+        ]
     }
-    resolve_wrappers([entry], {}, DEFAULT_ALLOCATORS)
-    assert entry["unwrapped_via"] is None
-    assert entry["size"] is None
-    assert entry["size_expr"] == "unknown"
+    entries = build_wrapper_entries(calls, {}, DEFAULT_ALLOCATORS)
+    assert entries == []
 
 
-def test_resolve_wrapper_preserves_stores():
-    """Stores at the call site survive unwrapping."""
-    stores = [
-        {
-            "kind": "field",
-            "field_offset": 32,
-            "field_name": None,
-            "base_type": None,
-            "store_seq": 2,
-            "store_vn": "v3",
-        }
-    ]
-    entry = {
-        "function": "wrapper_init_ctx",
-        "function_addr": "00500000",
-        "callee": "safe_malloc",
-        "callee_addr": "00400100",
-        "call_seq": 1,
-        "size": None,
-        "size_expr": "unknown",
-        "size_vn": None,
-        "unwrapped_via": None,
-        "stores": stores,
-        "returns": {"output_vn": "v0", "passed_to": [], "returned": False},
-        "_call_args": [{"const": 64}],
-    }
-    wrapper_db = {
-        "safe_malloc": {
-            "inner_allocator": "calloc",
-            "inner_spec": {"product": [0, 1]},
-            "size_spec": {"index": 0},
-            "chain": ["calloc"],
-        },
-    }
-    resolve_wrappers([entry], wrapper_db, DEFAULT_ALLOCATORS)
-    assert entry["size"] == 64
-    assert entry["unwrapped_via"] == "safe_malloc -> calloc"
-    assert entry["stores"] == stores
-
-
-def test_resolve_wrapper_5_levels():
+def test_build_wrapper_entries_5_levels():
     """5-level chain: w5 -> w4 -> w3 -> w2 -> w1 -> malloc. Must resolve."""
-    entry = {
-        "function": "caller",
-        "function_addr": "00500000",
-        "callee": "w5_alloc",
-        "callee_addr": "00400600",
-        "call_seq": 1,
-        "size": None,
-        "size_expr": "unknown",
-        "size_vn": None,
-        "unwrapped_via": None,
-        "stores": [],
-        "returns": {"output_vn": "v0", "passed_to": [], "returned": False},
-        "_call_args": [{"const": 77}],
+    calls = {
+        "00500000": [
+            _make_pcode_call(
+                "w5_alloc",
+                "00400600",
+                [{"const": 77, "size": 4}],
+                function_name="caller",
+            ),
+        ]
     }
     wrapper_db = {}
     for i in range(5, 0, -1):
@@ -1340,30 +1270,27 @@ def test_resolve_wrapper_5_levels():
             "size_spec": {"index": 0},
             "chain": [inner],
         }
-    resolve_wrappers([entry], wrapper_db, DEFAULT_ALLOCATORS)
-    assert entry["size"] == 77
-    assert entry["size_expr"] == "const"
+    entries = build_wrapper_entries(calls, wrapper_db, DEFAULT_ALLOCATORS)
+    assert len(entries) == 1
+    assert entries[0]["size"] == 77
+    assert entries[0]["size_expr"] == "const"
     assert (
-        entry["unwrapped_via"]
+        entries[0]["unwrapped_via"]
         == "w5_alloc -> w4_alloc -> w3_alloc -> w2_alloc -> w1_alloc -> malloc"
     )
 
 
-def test_resolve_wrapper_cycle_safe():
+def test_build_wrapper_entries_cycle_safe():
     """Cycle: a -> b -> a. Must not loop forever."""
-    entry = {
-        "function": "caller",
-        "function_addr": "00500000",
-        "callee": "a_alloc",
-        "callee_addr": "00400700",
-        "call_seq": 1,
-        "size": None,
-        "size_expr": "unknown",
-        "size_vn": None,
-        "unwrapped_via": None,
-        "stores": [],
-        "returns": {"output_vn": "v0", "passed_to": [], "returned": False},
-        "_call_args": [{"const": 10}],
+    calls = {
+        "00500000": [
+            _make_pcode_call(
+                "a_alloc",
+                "00400700",
+                [{"const": 10, "size": 4}],
+                function_name="caller",
+            ),
+        ]
     }
     wrapper_db = {
         "a_alloc": {
@@ -1379,9 +1306,45 @@ def test_resolve_wrapper_cycle_safe():
             "chain": ["a_alloc"],
         },
     }
-    resolve_wrappers([entry], wrapper_db, DEFAULT_ALLOCATORS)
-    assert entry["unwrapped_via"] is None
-    assert entry["size"] is None
+    entries = build_wrapper_entries(calls, wrapper_db, DEFAULT_ALLOCATORS)
+    assert entries == []
+
+
+def test_build_wrapper_entries_includes_function_metadata():
+    """Wrapper entries carry correct function/callee/addr metadata."""
+    calls = {
+        "00600000": [
+            _make_pcode_call(
+                "safe_malloc",
+                "00400100",
+                [{"const": 32, "size": 4}],
+                seq=42,
+                function_name="my_init",
+            ),
+        ]
+    }
+    wrapper_db = {
+        "safe_malloc": {
+            "inner_allocator": "calloc",
+            "inner_spec": {"product": [0, 1]},
+            "size_spec": {"index": 0},
+            "chain": ["calloc"],
+        },
+    }
+    entries = build_wrapper_entries(calls, wrapper_db, DEFAULT_ALLOCATORS)
+    assert len(entries) == 1
+    e = entries[0]
+    assert e["function"] == "my_init"
+    assert e["function_addr"] == "00600000"
+    assert e["callee"] == "safe_malloc"
+    assert e["callee_addr"] == "00400100"
+    assert e["call_seq"] == 42
+
+
+def test_catalog_has_alloc_etherdev_mqs():
+    """alloc_etherdev_mqs is in the catalog with size at arg 0."""
+    assert "alloc_etherdev_mqs" in DEFAULT_ALLOCATORS
+    assert DEFAULT_ALLOCATORS["alloc_etherdev_mqs"] == {"index": 0}
 
 
 # ── warning-on-degraded-data tests ──────────────────────────────────────

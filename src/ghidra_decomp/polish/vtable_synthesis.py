@@ -7,6 +7,8 @@ typedefs and arrow notation.
 
 from __future__ import annotations
 
+import tree_sitter as ts
+
 from ._parser import apply_edits, node_text, parse
 
 
@@ -70,7 +72,7 @@ def _extract_vtable_call(call_node) -> tuple[str, int, str] | None:
     return base_var, offset, first_arg
 
 
-def _unwrap_parens(node):
+def _unwrap_parens(node) -> ts.Node | None:
     """Unwrap one level of parenthesized_expression."""
     if node.type != "parenthesized_expression":
         return None
@@ -79,7 +81,7 @@ def _unwrap_parens(node):
     return None
 
 
-def _get_cast_operand(cast_node):
+def _get_cast_operand(cast_node) -> ts.Node | None:
     """Get the operand of a cast_expression (the thing being cast)."""
     children = cast_node.children
     past_close_paren = False
@@ -204,6 +206,8 @@ def synthesize_vtables(c_code: str) -> str:
             if base_var not in vtable_calls:
                 vtable_calls[base_var] = []
             callee = call.child_by_field_name("function")
+            if callee is None:
+                continue
             vtable_calls[base_var].append((offset, callee.start_byte, callee.end_byte))
 
         for base_var, entries in vtable_calls.items():
@@ -212,8 +216,22 @@ def synthesize_vtables(c_code: str) -> str:
                 continue
 
             safe_name = base_var.replace("*", "").replace(" ", "")
-            vtable_name = f"_vtable_{safe_name}"
-            obj_name = f"_vobj_{safe_name}"
+            func_name = ""
+            declarator = func_def.child_by_field_name("declarator")
+            if declarator is not None:
+                for child in declarator.children:
+                    if child.type == "identifier":
+                        func_name = node_text(child)
+                        break
+                    if child.type == "function_declarator":
+                        for sub in child.children:
+                            if sub.type == "identifier":
+                                func_name = node_text(sub)
+                                break
+                        break
+            prefix = f"{func_name}_" if func_name else ""
+            vtable_name = f"_vtable_{prefix}{safe_name}"
+            obj_name = f"_vobj_{prefix}{safe_name}"
 
             fields = "; ".join(f"code *vfunc_0x{off:x}" for off in offsets)
             vtable_td = f"typedef struct {{ {fields}; }} {vtable_name};"

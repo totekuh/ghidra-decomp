@@ -102,7 +102,10 @@ def filter_referenced_types(
                 referenced.add(_strip_pointer(lt))
 
     if not referenced:
-        return struct_map
+        return {
+            "schema_version": struct_map["schema_version"],
+            "structs": {},
+        }
 
     filtered_structs = {
         name: info

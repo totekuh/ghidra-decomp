@@ -2,66 +2,85 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
+_log = logging.getLogger(__name__)
 
-def resolve_wrappers(
-    entries: list[dict[str, Any]],
+
+def build_wrapper_entries(
+    all_pcode_calls: dict[str, list[dict[str, Any]]],
     wrapper_db: dict[str, dict[str, Any]],
     allocators: dict[str, dict[str, Any] | None],
 ) -> list[dict[str, Any]]:
-    """Post-pass: resolve heuristic-matched entries through detected wrappers.
+    """Build alloc-map entries for calls to detected wrapper functions.
 
-    Modifies entries in place and returns them.  Strips transient ``_call_args``.
+    Iterates serialized pcode calls per function.  For each call whose callee
+    is in *wrapper_db* (but not directly in *allocators*), walks the wrapper
+    chain to resolve size, and produces a new alloc-map entry.
     """
-    for entry in entries:
-        call_args = entry.pop("_call_args", None)
-        if entry.get("unwrapped_via") is not None:
-            continue
-        if entry["callee"] is None:
-            continue
-        if entry["callee"] in allocators:
-            continue
-        if call_args is None:
-            continue
+    entries: list[dict[str, Any]] = []
+    for func_addr, calls in all_pcode_calls.items():
+        for call in calls:
+            callee = call.get("callee")
+            if callee is None or callee in allocators or callee not in wrapper_db:
+                continue
 
-        chain: list[str] = []
-        current_callee = entry["callee"]
-        current_args = call_args
-        resolved = False
+            call_args = call.get("args", [])
+            chain: list[str] = []
+            current_callee = callee
+            current_args = call_args
 
-        seen_callees: set[str] = set()
-        while current_callee not in seen_callees:
-            seen_callees.add(current_callee)
-            info = wrapper_db.get(current_callee)
-            if info is None:
-                break
-            chain.append(current_callee)
-            wrapper_spec = info["size_spec"]
-            inner_chain = info["chain"]
-
-            size_info = _resolve_call_args(current_args, wrapper_spec)
-            if size_info is not None and inner_chain:
-                final_allocator = inner_chain[-1]
-                if final_allocator in allocators:
-                    entry["size"] = size_info["size"]
-                    entry["size_expr"] = size_info["size_expr"]
-                    entry["size_vn"] = size_info["size_vn"]
-                    entry["unwrapped_via"] = " -> ".join(chain + inner_chain)
-                    resolved = True
+            seen_callees: set[str] = set()
+            while current_callee not in seen_callees:
+                seen_callees.add(current_callee)
+                info = wrapper_db.get(current_callee)
+                if info is None:
                     break
-                next_callee = inner_chain[0]
-                if next_callee in wrapper_db:
-                    next_args = _build_forwarded_args(current_args, wrapper_spec)
-                    if next_args is None:
-                        break
-                    current_callee = next_callee
-                    current_args = next_args
-                    continue
-            break
+                chain.append(current_callee)
+                wrapper_spec = info["size_spec"]
+                inner_chain = info["chain"]
 
-        if not resolved:
-            entry.setdefault("unwrapped_via", None)
+                size_info = _resolve_call_args(current_args, wrapper_spec)
+                if size_info is None:
+                    _log.debug(
+                        "wrapper arg mismatch for %s via %s, skipping",
+                        callee,
+                        current_callee,
+                    )
+                if size_info is not None and inner_chain:
+                    final_allocator = inner_chain[-1]
+                    if final_allocator in allocators:
+                        entries.append(
+                            {
+                                "function": call.get("_function_name"),
+                                "function_addr": func_addr,
+                                "callee": callee,
+                                "callee_addr": call.get("callee_addr"),
+                                "call_seq": call.get("seq", -1),
+                                **size_info,
+                                "struct_type": None,
+                                "unwrapped_via": " -> ".join(chain + inner_chain),
+                                "stores": call.get("_stores", []),
+                                "returns": {
+                                    "output_vn": None,
+                                    "passed_to": call.get("_passed_to", []),
+                                    "returned": call.get("_returned", False),
+                                },
+                            }
+                        )
+                        break
+                    next_callee = inner_chain[0]
+                    if next_callee in wrapper_db:
+                        next_args = _build_forwarded_args(
+                            current_args, wrapper_db[current_callee]
+                        )
+                        if next_args is None:
+                            break
+                        current_callee = next_callee
+                        current_args = next_args
+                        continue
+                break
 
     return entries
 
@@ -92,20 +111,43 @@ def _resolve_call_args(
             }
         return {"size": None, "size_expr": "variable", "size_vn": None}
 
+    if "const_size" in spec:
+        return {"size": spec["const_size"], "size_expr": "const", "size_vn": None}
+
     return None
 
 
 def _build_forwarded_args(
-    caller_args: list[dict[str, Any]], wrapper_spec: dict[str, Any]
+    caller_args: list[dict[str, Any]], cand: dict[str, Any]
 ) -> list[dict[str, Any]] | None:
-    """Build the argument list for the next level of wrapper chain."""
-    if "index" in wrapper_spec:
-        idx = wrapper_spec["index"]
+    """Build the argument list as the inner callee sees them."""
+    param_mapping = cand.get("param_mapping")
+    const_args = cand.get("const_args")
+    num_args = cand.get("num_args")
+    if param_mapping is not None and num_args is not None:
+        inner_args: list[dict[str, Any]] = []
+        for i in range(num_args):
+            if i in param_mapping:
+                outer_idx = param_mapping[i]
+                if outer_idx < len(caller_args):
+                    inner_args.append(caller_args[outer_idx])
+                else:
+                    return None
+            elif const_args and i in const_args:
+                inner_args.append({"const": const_args[i], "size": 0})
+            else:
+                return None
+        return inner_args
+    spec = cand.get("size_spec") or cand.get("inner_spec")
+    if spec is None:
+        return None
+    if "index" in spec:
+        idx = spec["index"]
         if idx >= len(caller_args):
             return None
         return [caller_args[idx]]
-    if "product" in wrapper_spec:
-        idx_a, idx_b = wrapper_spec["product"]
+    if "product" in spec:
+        idx_a, idx_b = spec["product"]
         if idx_a >= len(caller_args) or idx_b >= len(caller_args):
             return None
         return [caller_args[idx_a], caller_args[idx_b]]
@@ -193,7 +235,7 @@ def _derive_wrapper_spec(
         if idx in param_mapping:
             return {"index": param_mapping[idx]}
         if idx in const_args:
-            return inner_spec
+            return {"const_size": const_args[idx]}
         return None
 
     if "product" in inner_spec:
@@ -210,7 +252,7 @@ def _derive_wrapper_spec(
         if a_param is not None and b_param is not None:
             return {"product": [a_param, b_param]}
         if a_const is not None and b_const is not None:
-            return inner_spec
+            return {"const_size": a_const * b_const}
         return None
 
     return None
@@ -226,4 +268,6 @@ def _specs_equivalent(a: dict[str, Any], b: dict[str, Any]) -> bool:
         return True
     if "product" in a and "product" in b:
         return sorted(a["product"]) == sorted(b["product"])
+    if "const_size" in a and "const_size" in b:
+        return bool(a["const_size"] == b["const_size"])
     return False

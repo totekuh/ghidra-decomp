@@ -60,7 +60,7 @@ jobs:
           tests/test_alloc_map.py tests/test_pcode.py
           tests/test_struct_map.py tests/test_kernel_gdt.py
           tests/test_json_output.py tests/test_pdb.py
-          tests/test_polish.py
+          tests/test_polish.py tests/test_program_info.py
 
   e2e:
     needs: [lint, typecheck]

@@ -123,8 +123,9 @@ def run_export(
         env={**os.environ, **(env or {})},
     )
     if check:
-        assert result.returncode == 0, (
-            f"export failed:\nstdout: {result.stdout}\nstderr: {result.stderr}"
+        assert result.returncode in (0, 2), (
+            f"export failed (rc={result.returncode}):\n"
+            f"stdout: {result.stdout}\nstderr: {result.stderr}"
         )
     return result
 

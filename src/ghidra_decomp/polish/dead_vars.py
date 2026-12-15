@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ._parser import apply_edits, node_text, parse
-from .prelude import has_call_expression, line_byte_range
+from .prelude import line_byte_range
 
 
 def _is_volatile(decl_node) -> bool:
@@ -31,7 +33,7 @@ def _is_address_of(node) -> bool:
     return False
 
 
-def _find_local_declarations(body) -> list[tuple[str, object, int | None]]:
+def _find_local_declarations(body) -> list[tuple[str, Any, int | None]]:
     """Return (var_name, declaration_node, declarator_index) for each local."""
     results = []
     for child in body.children:
@@ -172,7 +174,7 @@ def eliminate_dead_variables(c_code: str) -> str:
                         edits.append((start, end, ""))
 
             if declarator_idx is None:
-                init_expr = None
+                init_expr: Any = None
                 for sub in decl_node.children:
                     if sub.type == "init_declarator":
                         init_val = sub.child_by_field_name("value")

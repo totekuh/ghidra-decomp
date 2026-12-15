@@ -81,16 +81,19 @@ def _preceding_sibling(node) -> ts.Node | None:
 
 def _body_without_last_stmt(body, last_stmt, source: str) -> str:
     """Return body text with the last statement removed."""
-    body_bytes = body.text
+    body_bytes: bytes = body.text
     last_start = last_stmt.start_byte - body.start_byte
     last_end = last_stmt.end_byte - body.start_byte
-    while last_end < len(body_bytes) and body_bytes[last_end:last_end + 1] in (b" ", b"\t"):
+    while last_end < len(body_bytes) and body_bytes[last_end : last_end + 1] in (
+        b" ",
+        b"\t",
+    ):
         last_end += 1
-    if last_end < len(body_bytes) and body_bytes[last_end:last_end + 1] == b"\n":
+    if last_end < len(body_bytes) and body_bytes[last_end : last_end + 1] == b"\n":
         last_end += 1
-    while last_start > 0 and body_bytes[last_start - 1:last_start] in (b" ", b"\t"):
+    while last_start > 0 and body_bytes[last_start - 1 : last_start] in (b" ", b"\t"):
         last_start -= 1
-    if last_start > 0 and body_bytes[last_start - 1:last_start] == b"\n":
+    if last_start > 0 and body_bytes[last_start - 1 : last_start] == b"\n":
         last_start -= 1
         last_start += 1
     return (body_bytes[:last_start] + body_bytes[last_end:]).decode("utf-8")

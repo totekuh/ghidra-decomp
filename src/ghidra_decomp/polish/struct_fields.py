@@ -165,16 +165,18 @@ def synthesize_struct_fields(c_code: str) -> str:
         accesses = _collect_field_accesses(func_def)
 
         for base_name, access_list in accesses.items():
-            distinct_offsets = {}
+            distinct_offsets: dict[int, str | None] = {}
             for offset, field_type, _node in access_list:
                 if offset not in distinct_offsets:
                     distinct_offsets[offset] = field_type
                 elif distinct_offsets[offset] != field_type:
                     distinct_offsets[offset] = None
 
-            distinct_offsets = {k: v for k, v in distinct_offsets.items() if v is not None}
+            filtered_offsets: dict[int, str] = {
+                k: v for k, v in distinct_offsets.items() if v is not None
+            }
 
-            if len(distinct_offsets) < 2:
+            if len(filtered_offsets) < 2:
                 continue
 
             if func_prefix is not None:
@@ -182,7 +184,7 @@ def synthesize_struct_fields(c_code: str) -> str:
             else:
                 struct_name = f"_struct_{base_name}"
             struct_typedefs.append(
-                _build_struct_typedef(base_name, distinct_offsets, func_prefix)
+                _build_struct_typedef(base_name, filtered_offsets, func_prefix)
             )
 
             for offset, _field_type, ptr_node in access_list:

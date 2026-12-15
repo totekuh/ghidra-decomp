@@ -52,7 +52,7 @@ def _trace_backward(varnode, seen=None) -> Any:
                 return current
             try:
                 keys = {_varnode_key(o) for o in origins}
-            except Exception:
+            except Exception:  # noqa: BLE001
                 return current
             if len(keys) == 1:
                 return origins[0]
@@ -88,7 +88,7 @@ def _collect_param_varnodes(ops_raw: list) -> list[tuple]:
                 space_order = 0 if sn == "register" else 1
                 try:
                     offset = int(inp.getOffset())
-                except Exception:
+                except Exception:  # noqa: BLE001
                     offset = 0
                 params.append((key, space_order, offset))
     params.sort(key=lambda x: (x[1], x[2]))
@@ -186,7 +186,7 @@ def _output_is_stored(output_vn, ops_raw: list, call_seq: int) -> bool:
         return False
     try:
         out_key = _varnode_key(output_vn)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning("varnode key failed in _output_is_stored entry", exc_info=True)
         return False
     traced: set[tuple] = {out_key}
@@ -246,7 +246,7 @@ def _output_is_returned(output_vn, ops_raw: list, call_seq: int) -> bool:
         return False
     try:
         out_key = _varnode_key(output_vn)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning("varnode key failed in _output_is_returned entry", exc_info=True)
         return False
     traced: set[tuple] = {out_key}

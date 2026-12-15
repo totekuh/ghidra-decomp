@@ -209,10 +209,8 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
                 _log.warning(
                     "failed to resolve callee address for CALL op", exc_info=True
                 )
-        args = [
-            _varnode_ref(vn, namer)
-            if vn is not None
-            else {"null": True, "size": 0}
+        args: list[dict[str, Any]] = [
+            _varnode_ref(vn, namer) if vn is not None else {"null": True, "size": 0}
             for vn in inputs[1:]
         ]
         for i, vn in enumerate(inputs[1:]):
@@ -510,7 +508,7 @@ def _resolve_indirect_calls(ops: list, program) -> list[dict[str, Any]]:
     addr_factory_fn = getattr(program, "getAddressFactory", None)
     addr_factory = addr_factory_fn() if addr_factory_fn is not None else None
     out: list[dict[str, Any]] = []
-    seen_targets: set[str] = set()
+    seen_targets: set[tuple[str, str]] = set()
     for op in ops:
         mnemonic = str(op.getMnemonic())
         if mnemonic != "CALLIND":

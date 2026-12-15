@@ -72,7 +72,9 @@ def build_wrapper_entries(
                         break
                     next_callee = inner_chain[0]
                     if next_callee in wrapper_db:
-                        next_args = _build_forwarded_args(current_args, wrapper_db[current_callee])
+                        next_args = _build_forwarded_args(
+                            current_args, wrapper_db[current_callee]
+                        )
                         if next_args is None:
                             break
                         current_callee = next_callee
@@ -267,5 +269,5 @@ def _specs_equivalent(a: dict[str, Any], b: dict[str, Any]) -> bool:
     if "product" in a and "product" in b:
         return sorted(a["product"]) == sorted(b["product"])
     if "const_size" in a and "const_size" in b:
-        return a["const_size"] == b["const_size"]
+        return bool(a["const_size"] == b["const_size"])
     return False

@@ -2,11 +2,11 @@
 
 Bulk-decompile binaries into browsable source trees using Ghidra.
 
-Takes a binary, runs Ghidra's decompiler on every function, and produces a directory of `.c` files and JSON indexes — ready for grep, code review, or AI-assisted analysis.
+Takes a binary, runs Ghidra's decompiler on every function, and produces a directory of `.c` files and JSON indexes. The output is plain files — once exported, Ghidra is no longer needed. AI agents, scripts, and human analysts all work with the same grep/read workflow they use on source code.
 
 ## Why
 
-Reverse engineering through Ghidra's GUI (or MCP) means looking at one function at a time. This tool dumps everything upfront so you can treat the binary like a normal codebase: grep for patterns, read call graphs, search strings — all without waiting for decompilation round-trips.
+Reverse engineering through Ghidra's GUI or MCP means looking at one function at a time. This tool dumps everything upfront so you can treat the binary like a normal codebase: grep for patterns, trace callgraphs, map allocations, search strings. An agent with file-read tools can navigate the entire binary autonomously.
 
 ## Install
 
@@ -198,6 +198,16 @@ docker compose run --rm ghidra-decomp /input/firmware.bin -o /output/firmware_de
 2. **Analyze** the output like source code — grep, glob, read
 3. **Re-run** with `--resume`, or narrow with `--include`/`--function`
 4. **Write back** renames/annotations to Ghidra via MCP (separate tool, not yet built)
+
+### For AI Agents
+
+Point any agent with file-read tools at the output directory. No MCP server or Ghidra process needed after export.
+
+- **Vulnerability research:** Read `callgraph.json` to find paths from input to dangerous sinks, then read the `.c` files along that path. `string_args` on callgraph edges show what constants flow into each call site.
+- **Allocation analysis:** `alloc_map.json` lists every heap allocation with sizes, wrapper chains, and where the pointer is stored or passed. Stack buffer entries included.
+- **Data flow:** Pcode sidecars (`--pcode`) carry SSA def-use edges, varnode types, and resolved call arguments — enough for taint-style analysis without re-running Ghidra.
+- **Cross-binary matching:** `similarity_hash` on each function lets agents identify statically linked or copied code across different binaries.
+- **Offline queries:** `ghidra-decomp-query` checks reachability and finds paths in the callgraph without Ghidra.
 
 ## Shell Completion
 

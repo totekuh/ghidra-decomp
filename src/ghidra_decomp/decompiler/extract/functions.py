@@ -38,6 +38,39 @@ def _disassemble_function(program, func) -> tuple[str, str | None, int]:
     return "".join(lines), compute_similarity_hash(mnemonics), len(mnemonics)
 
 
+_COMMENT_TYPES = [
+    (0, "plate"),  # CodeUnit.PLATE_COMMENT
+    (1, "pre"),  # CodeUnit.PRE_COMMENT
+    (2, "post"),  # CodeUnit.POST_COMMENT
+    (3, "eol"),  # CodeUnit.EOL_COMMENT
+]
+
+
+def _extract_listing_comments(program, func) -> list[dict]:
+    """Extract plate/pre/post/eol listing comments for a function's instructions."""
+    listing = program.getListing()
+    comments: list[dict] = []
+    try:
+        for instr in listing.getInstructions(func.getBody(), True):
+            addr = str(instr.getAddress().toString())
+            for code_unit_type, label in _COMMENT_TYPES:
+                text = instr.getComment(code_unit_type)
+                if text is not None:
+                    comments.append(
+                        {
+                            "address": addr,
+                            "type": label,
+                            "text": str(text),
+                        }
+                    )
+    except Exception:  # noqa: BLE001
+        raise RuntimeError(
+            f"listing comment extraction failed for {func.getName()} "
+            f"at {func.getEntryPoint()}"
+        ) from None
+    return comments
+
+
 def _extract_basic_blocks(program, func) -> list[dict]:
     """Extract instruction-level basic blocks and CFG edges for a function."""
     try:

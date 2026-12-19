@@ -27,6 +27,7 @@ from ghidra_decomp.decompiler.extract.functions import (
     _extract_basic_blocks,
     _extract_function_record,
     _extract_function_references,
+    _extract_listing_comments,
     _extract_strings,
     _extract_symbols,
     _resolve_address_taken,
@@ -46,6 +47,7 @@ def write_function_artifacts(
     outcomes: dict,
     *,
     pcode: bool,
+    listing_comments: bool,
     polish: bool,
     reusable: dict,
     resume_source: Path | None,
@@ -145,6 +147,13 @@ def write_function_artifacts(
             logger.warning("%s", exc)
             basic_blocks = []
             basic_blocks_error = str(exc)
+        func_listing_comments: list[dict] | None = None
+        if listing_comments:
+            try:
+                func_listing_comments = _extract_listing_comments(program, func)
+            except RuntimeError as exc:
+                logger.warning("%s", exc)
+                func_listing_comments = []
         atomic_write_text(assembly_path, assembly)
 
         status: str
@@ -257,6 +266,11 @@ def write_function_artifacts(
                 **(
                     {"basic_blocks_error": basic_blocks_error}
                     if basic_blocks_error
+                    else {}
+                ),
+                **(
+                    {"listing_comments": func_listing_comments}
+                    if func_listing_comments is not None
                     else {}
                 ),
                 "calls": calls,

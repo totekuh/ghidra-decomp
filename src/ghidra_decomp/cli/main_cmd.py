@@ -120,6 +120,14 @@ def _build_json_summary(binary: Path, output: Path) -> dict:
     help="Also emit all_functions.c containing every function.",
 )
 @click.option(
+    "--listing-comments",
+    "listing_comments",
+    is_flag=True,
+    default=False,
+    help="Include plate, pre, post and end-of-line listing comments per function. "
+    "Carries DWARF annotations, analyzer findings and user comments. Off by default.",
+)
+@click.option(
     "--pcode",
     is_flag=True,
     default=False,
@@ -372,6 +380,7 @@ def main(
     output: Path | None,
     timeout: int,
     combined: bool,
+    listing_comments: bool,
     pcode: bool,
     alloc_map: bool,
     struct_map: bool,
@@ -503,6 +512,7 @@ def main(
             timeout=timeout,
             combined=combined,
             pcode=pcode,
+            listing_comments=listing_comments,
             alloc_map=alloc_map,
             struct_map=struct_map,
             alloc_map_config=alloc_map_config,

@@ -141,6 +141,7 @@ _BOOL_FLAGS = {
     "--cpp-export": "cpp_export",
     "--no-polish": "polish",
     "--aggressive": "aggressive",
+    "--listing-comments": "listing_comments",
     "--alloc-map": "alloc_map",
     "--struct-map": "struct_map",
 }

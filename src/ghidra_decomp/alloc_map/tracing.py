@@ -12,22 +12,11 @@ _FOLLOW_OUTPUT_MAX_ITERATIONS = 10_000
 from ..pcode import (
     CALL_OPS,
     VarnodeNamer,
+    _varnode_key,  # noqa: F401 — re-exported for wrappers.py
     op_inputs,
     space_name,
 )
 from ..struct_map import _strip_pointer
-
-# Re-use the pcode module's identity key so two Java objects referencing the
-# same SSA varnode compare equal.
-try:
-    from ..pcode import _varnode_key
-except ImportError:  # pragma: no cover - fallback for older installs
-
-    def _varnode_key(vn) -> tuple:  # type: ignore[misc]
-        defop = vn.getDef()
-        seqnum = defop.getSeqnum() if defop is not None else None
-        def_time = seqnum.getTime() if seqnum is not None else -1
-        return (space_name(vn), int(vn.getOffset()), int(vn.getSize()), def_time)
 
 
 def _resolve_callee(op, program, fm) -> tuple[str | None, str | None]:
@@ -91,7 +80,7 @@ def _resolve_size(
             }
         return {"size": None, "size_expr": "variable", "size_vn": None}
 
-    return {"size": None, "size_expr": "unknown", "size_vn": None}
+    raise ValueError(f"unrecognized size_spec keys: {set(size_spec)}")
 
 
 def _classify_store(

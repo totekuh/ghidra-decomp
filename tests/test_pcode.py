@@ -2001,3 +2001,21 @@ def test_call_arg_string_value_no_listing_no_crash():
     )
 
     assert "string_value" not in payload["calls"][0]["args"][0]
+
+
+def test_space_name_returns_unique_per_broken_varnode():
+    """Two varnodes that fail space resolution get distinct space names."""
+    from ghidra_decomp.pcode.varnodes import _space_name
+
+    class BrokenVarnode:
+        def getAddress(self):
+            raise AttributeError("java null")
+
+    vn_a = BrokenVarnode()
+    vn_b = BrokenVarnode()
+    name_a = _space_name(vn_a)
+    name_b = _space_name(vn_b)
+
+    assert name_a.startswith("unknown_")
+    assert name_b.startswith("unknown_")
+    assert name_a != name_b

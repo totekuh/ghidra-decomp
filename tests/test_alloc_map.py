@@ -1810,3 +1810,14 @@ def test_resolve_size_arg_shortfall_logs_warning(caplog):
         "catalog expects size" in r.message and r.levelno >= logging.WARNING
         for r in caplog.records
     )
+
+
+def test_resolve_size_raises_on_unknown_spec_keys():
+    """_resolve_size raises ValueError for unrecognized size_spec keys."""
+    import pytest
+
+    from ghidra_decomp.alloc_map.tracing import _resolve_size
+
+    namer = VarnodeNamer()
+    with pytest.raises(ValueError, match="unrecognized size_spec keys"):
+        _resolve_size([const(0x400000)], {"bogus": 1}, namer)

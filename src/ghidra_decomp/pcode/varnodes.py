@@ -17,7 +17,7 @@ def _space_name(varnode) -> str:
         return str(varnode.getAddress().getAddressSpace().getName())
     except Exception:
         logger.warning("failed to resolve varnode address space name", exc_info=True)
-        return "unknown"
+        return f"unknown_{id(varnode)}"
 
 
 def _varnode_key(varnode) -> tuple:

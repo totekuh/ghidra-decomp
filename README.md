@@ -41,6 +41,7 @@ ghidra-decomp ./firmware.bin -o ./firmware_decomp
 | `-o, --output` | Output directory | `<binary>_decomp/` |
 | `--timeout` | Per-function decompilation timeout (seconds) | 60 |
 | `--combined` | Also emit `all_functions.c` | off |
+| `--listing-comments` | Include plate, pre, post and end-of-line listing comments per function. Carries DWARF annotations, analyzer findings and user comments. | off |
 | `--pcode` | Also emit `<function>.pcode.json` per function: SSA high-pcode ops, def-use, block CFG, varnode storage, resolved call arguments with caller-site types, and return types | off |
 | `--alloc-map` | Emit `alloc_map.json` recording every allocation call site from a 160-entry catalog, where the result pointer is stored, and how it flows forward. Detects allocator wrappers and resolves sizes through wrapper chains. Implies `--pcode`. | off |
 | `--alloc-map-config` | JSON file extending the built-in allocator list for `--alloc-map` | none |
@@ -167,7 +168,7 @@ firmware_decomp/
 └── metadata.json
 ```
 
-Each function's JSON sidecar includes a `similarity_hash` (16-char hex mnemonic-sequence hash for cross-binary matching), `instruction_count`, `has_no_return` flag, and `basic_blocks` (instruction-level CFG with flow-typed edges for reachability, complexity, and patch diffing). The pcode export also carries `has_no_return` on both function envelopes and individual call records.
+Each function's JSON sidecar includes a `similarity_hash` (16-char hex mnemonic-sequence hash for cross-binary matching), `instruction_count`, `has_no_return` flag, and `basic_blocks` (instruction-level CFG with flow-typed edges for reachability, complexity, and patch diffing). With `--listing-comments`, it also carries `listing_comments` — DWARF annotations, analyzer findings, and user comments keyed by instruction address. The pcode export also carries `has_no_return` on both function envelopes and individual call records.
 
 See [docs/output-format.md](docs/output-format.md) for the full artifact contract, sidecar structure, type records, and manifest semantics.
 
@@ -206,6 +207,7 @@ Point any agent with file-read tools at the output directory. No MCP server or G
 - **Vulnerability research:** Read `callgraph.json` to find paths from input to dangerous sinks, then read the `.c` files along that path. `string_args` on callgraph edges show what constants flow into each call site.
 - **Allocation analysis:** `alloc_map.json` lists every heap allocation with sizes, wrapper chains, and where the pointer is stored or passed. Stack buffer entries included.
 - **Data flow:** Pcode sidecars (`--pcode`) carry SSA def-use edges, varnode types, and resolved call arguments — enough for taint-style analysis without re-running Ghidra.
+- **DWARF and analyzer findings:** `--listing-comments` exports Ghidra's listing comments — source file/line from DWARF, switch table detection, calling convention notes — as structured data per function.
 - **Cross-binary matching:** `similarity_hash` on each function lets agents identify statically linked or copied code across different binaries.
 - **Offline queries:** `ghidra-decomp-query` checks reachability and finds paths in the callgraph without Ghidra.
 

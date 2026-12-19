@@ -78,6 +78,30 @@ returns to its caller (e.g. `exit`, `abort`, panic wrappers). `false` by default
 A back-edge (successor address ≤ block start) indicates a loop. Cyclomatic
 complexity = edges − blocks + 2. Empty for functions with no instructions.
 
+## Listing comments (`--listing-comments`)
+
+With `--listing-comments`, each function record includes a `listing_comments`
+array carrying Ghidra's listing-view comments: DWARF source annotations,
+analyzer findings (switch tables, calling conventions), and user comments.
+The key is absent when the flag is not passed, to avoid bulk on large binaries.
+
+```json
+"listing_comments": [
+  {"address": "00401000", "type": "plate", "text": "FUNCTION: main"},
+  {"address": "00401008", "type": "eol", "text": "switch (4 cases)"},
+  {"address": "00401010", "type": "pre", "text": "main.c:42"}
+]
+```
+
+- **`type`** — one of `plate` (block header), `pre` (before instruction),
+  `post` (after instruction), or `eol` (end-of-line inline).
+- **`address`** — the instruction address the comment is attached to.
+- **`text`** — the comment text, which may span multiple lines for plate
+  comments.
+
+Empty list when the function has no listing comments. Plate comments on data
+items outside function bodies are not included (function-scoped extraction).
+
 ## Pcode export (`--pcode`)
 
 With `--pcode`, each function also gets a `<stem>.pcode.json` sidecar, registered

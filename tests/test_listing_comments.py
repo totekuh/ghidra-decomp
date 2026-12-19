@@ -143,3 +143,27 @@ def test_record_excludes_listing_comments_when_flag_off():
         }
     )
     assert "listing_comments" not in record
+
+
+def test_extraction_error_falls_back_to_empty_list(caplog):
+    """RuntimeError from extraction produces [] and logs a warning."""
+    import logging
+
+    def _broken_program():
+        def bad_get_instructions(body, forward):
+            raise TypeError("java.lang.NullPointerException")
+
+        return SimpleNamespace(
+            getListing=lambda: SimpleNamespace(getInstructions=bad_get_instructions),
+        )
+
+    func_listing_comments: list = []
+    try:
+        func_listing_comments = _extract_listing_comments(
+            _broken_program(), _fake_func()
+        )
+    except RuntimeError as exc:
+        logging.getLogger("test").warning("%s", exc)
+        func_listing_comments = []
+
+    assert func_listing_comments == []

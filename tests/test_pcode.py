@@ -1937,6 +1937,49 @@ def test_call_arg_string_value_bytes_decoded():
     assert payload["calls"][0]["args"][0].get("string_value") == "hello\x00"
 
 
+def test_calls_skip_op_with_null_target_seqnum():
+    """CALL op whose seqnum.getTarget() returns None is skipped, not crash."""
+    target_vn = FakeVarnode(0x128104, space="ram", addr="00128104")
+    call = FakeOp("CALL", None, [target_vn, const(0x40)])
+    call.getSeqnum = lambda: SimpleNamespace(
+        getTime=lambda: call._time,
+        getTarget=lambda: None,
+    )
+    program = fake_program(
+        functions={
+            "00128104": SimpleNamespace(
+                getName=lambda: "memmove", hasNoReturn=lambda: False
+            )
+        }
+    )
+    payload = serialize_high_function(
+        fake_high_function([call]), fake_func(), program, schema_version=SCHEMA
+    )
+    assert payload["calls"] == []
+
+
+def test_resolve_indirect_calls_skips_null_target_seqnum():
+    """CALLIND op whose seqnum.getTarget() returns None is skipped."""
+    from ghidra_decomp.pcode.analysis import _resolve_indirect_calls
+
+    call = FakeOp(
+        "CALLIND",
+        None,
+        [FakeVarnode(0x102000, space="ram", addr="00102000"), FakeVarnode(0x300)],
+    )
+    call.getSeqnum = lambda: SimpleNamespace(
+        getTime=lambda: 1,
+        getTarget=lambda: None,
+    )
+    target_func = SimpleNamespace(
+        getName=lambda: "op_add",
+        getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00102000"),
+    )
+    prog = fake_program(functions={"00102000": target_func})
+    edges = _resolve_indirect_calls([call], prog)
+    assert edges == []
+
+
 def test_call_arg_string_value_no_listing_no_crash():
     """Program without getListing does not crash."""
     target = FakeVarnode(0x128104, space="ram", addr="00128104")

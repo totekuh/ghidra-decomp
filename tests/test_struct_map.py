@@ -373,3 +373,54 @@ def test_strip_pointer_const_qualified():
 
 def test_strip_pointer_trailing_whitespace():
     assert _strip_pointer("int * ") == "int"
+
+
+# ── incomplete field handling ────────────────────────────────────────────
+
+
+def test_build_struct_map_skips_field_missing_name(caplog):
+    """Field with no name is dropped and warning logged."""
+    import logging
+
+    types = [
+        {
+            "kind": "struct",
+            "name": "test_struct",
+            "size": 16,
+            "fields": [
+                {"offset": 0, "size": 4, "type": "int"},
+                {"offset": 4, "name": "good", "size": 4, "type": "int"},
+            ],
+        },
+    ]
+    with caplog.at_level(logging.WARNING, logger="ghidra_decomp.struct_map"):
+        result = build_struct_map(types)
+
+    s = result["structs"]["test_struct"]
+    assert len(s["fields"]) == 1
+    assert s["fields"][0]["name"] == "good"
+    assert any("skipping incomplete field" in r.message for r in caplog.records)
+
+
+def test_build_struct_map_skips_field_missing_type(caplog):
+    """Field with no type is dropped and warning logged."""
+    import logging
+
+    types = [
+        {
+            "kind": "struct",
+            "name": "test_struct",
+            "size": 16,
+            "fields": [
+                {"offset": 0, "name": "bad", "size": 4},
+                {"offset": 4, "name": "good", "size": 4, "type": "int"},
+            ],
+        },
+    ]
+    with caplog.at_level(logging.WARNING, logger="ghidra_decomp.struct_map"):
+        result = build_struct_map(types)
+
+    s = result["structs"]["test_struct"]
+    assert len(s["fields"]) == 1
+    assert s["fields"][0]["name"] == "good"
+    assert any("skipping incomplete field" in r.message for r in caplog.records)

@@ -138,7 +138,13 @@ def write_function_artifacts(
         assembly, similarity_hash, instruction_count = _disassemble_function(
             program, func
         )
-        basic_blocks = _extract_basic_blocks(program, func)
+        try:
+            basic_blocks = _extract_basic_blocks(program, func)
+            basic_blocks_error = None
+        except RuntimeError as exc:
+            logger.warning("%s", exc)
+            basic_blocks = []
+            basic_blocks_error = str(exc)
         atomic_write_text(assembly_path, assembly)
 
         status: str
@@ -248,6 +254,11 @@ def write_function_artifacts(
                 "similarity_hash": similarity_hash,
                 "instruction_count": instruction_count,
                 "basic_blocks": basic_blocks,
+                **(
+                    {"basic_blocks_error": basic_blocks_error}
+                    if basic_blocks_error
+                    else {}
+                ),
                 "calls": calls,
                 "called_by": [],
                 "references": references,

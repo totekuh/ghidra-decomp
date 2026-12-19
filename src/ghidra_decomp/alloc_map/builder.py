@@ -55,6 +55,14 @@ def build_alloc_entries(
 
         inputs = op_inputs(op)
         size_info = _resolve_size(inputs, size_spec, namer)
+        if size_spec is not None and size_info["size_expr"] == "unknown":
+            logger.warning(
+                "%s at %s: catalog expects size at %s but call has %d args",
+                callee_name,
+                callee_addr,
+                size_spec,
+                len(inputs) - 1,
+            )
 
         output_vn = op.getOutput()
         output_vn_id: str | None = None

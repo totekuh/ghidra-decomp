@@ -25,7 +25,8 @@ except ImportError:  # pragma: no cover - fallback for older installs
 
     def _varnode_key(vn) -> tuple:  # type: ignore[misc]
         defop = vn.getDef()
-        def_time = defop.getSeqnum().getTime() if defop is not None else -1
+        seqnum = defop.getSeqnum() if defop is not None else None
+        def_time = seqnum.getTime() if seqnum is not None else -1
         return (space_name(vn), int(vn.getOffset()), int(vn.getSize()), def_time)
 
 

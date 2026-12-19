@@ -11,7 +11,10 @@ and only calls methods on them, so unit tests can drive it with fakes.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 STRUCT_MAP_SCHEMA_VERSION = 1
 
@@ -38,10 +41,15 @@ def build_struct_map(
 
         fields = []
         for field in record.get("fields", []):
+            field_name = field.get("name")
+            field_type = field.get("type")
+            if not field_name or field_type is None:
+                logger.warning("skipping incomplete field in %s: %s", name, field)
+                continue
             entry: dict[str, Any] = {
-                "name": field.get("name", "unknown"),
+                "name": field_name,
                 "size": field.get("size", 0),
-                "type": field.get("type", "undefined"),
+                "type": field_type,
             }
             if "offset" in field:
                 entry["offset"] = field["offset"]

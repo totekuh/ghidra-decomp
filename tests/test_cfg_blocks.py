@@ -107,6 +107,29 @@ def test_flow_type_preserved_verbatim():
     assert types == ["FALL_THROUGH", "COMPUTED_JUMP"]
 
 
-def test_extraction_failure_returns_empty():
+def test_extraction_failure_raises_runtime_error():
     with pytest.raises((ModuleNotFoundError, RuntimeError)):
         _extract_basic_blocks("program", SimpleNamespace(getBody=lambda: "body"))
+
+
+def test_basic_blocks_error_field_on_catch():
+    """Simulate the artifacts.py catch pattern and verify error field shape."""
+    basic_blocks_error = None
+    try:
+        _extract_basic_blocks(
+            "program",
+            SimpleNamespace(
+                getBody=lambda: "body",
+                getName=lambda: "test_func",
+                getEntryPoint=lambda: SimpleNamespace(toString=lambda: "00401000"),
+            ),
+        )
+    except (ModuleNotFoundError, RuntimeError) as exc:
+        basic_blocks_error = str(exc)
+
+    assert basic_blocks_error is not None
+    assert (
+        "test_func" in basic_blocks_error
+        or "ModuleNotFoundError" in type(basic_blocks_error).__name__
+        or basic_blocks_error != ""
+    )

@@ -187,7 +187,8 @@ def _calls(ops: list, program, namer: _VarnodeNamer) -> list[dict[str, Any]]:
             continue
         inputs = _op_inputs(op)
         seqnum = op.getSeqnum()
-        call_site = str(seqnum.getTarget().toString()) if seqnum else None
+        target = seqnum.getTarget() if seqnum else None
+        call_site = str(target.toString()) if target is not None else None
         if call_site is None:
             continue
         callee_name: str | None = None
@@ -520,7 +521,8 @@ def _resolve_indirect_calls(ops: list, program) -> list[dict[str, Any]]:
         if target_vn is None or target_vn.isConstant():
             continue
         seqnum = op.getSeqnum()
-        call_site = str(seqnum.getTarget().toString()) if seqnum else None
+        target = seqnum.getTarget() if seqnum else None
+        call_site = str(target.toString()) if target is not None else None
         if call_site is None:
             continue
 

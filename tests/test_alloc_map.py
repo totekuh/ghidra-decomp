@@ -1749,3 +1749,64 @@ def test_catalog_contains_vendor_allocators():
     assert DEFAULT_ALLOCATORS["__rust_alloc"] == {"index": 0}
     assert DEFAULT_ALLOCATORS["ExAllocatePoolWithTag"] == {"index": 1}
     assert DEFAULT_ALLOCATORS["dma_alloc_coherent"] == {"index": 1}
+
+
+# ── tracing.py fallback _varnode_key null seqnum ─────────────────────────
+
+
+def test_varnode_key_fallback_null_seqnum():
+    """Import-compat _varnode_key handles defop with null getSeqnum()."""
+    from ghidra_decomp.alloc_map.tracing import _varnode_key
+
+    defop = SimpleNamespace(getSeqnum=lambda: None)
+    vn = FakeVarnode(0x100, size=4, space="register")
+    vn._def = defop
+    vn.getDef = lambda: defop
+
+    key = _varnode_key(vn)
+    assert key[3] == -1
+
+
+def test_varnode_key_fallback_no_defop():
+    """Import-compat _varnode_key handles varnode with no defining op."""
+    from ghidra_decomp.alloc_map.tracing import _varnode_key
+
+    vn = FakeVarnode(0x100, size=4, space="register")
+    vn._def = None
+
+    key = _varnode_key(vn)
+    assert key[3] == -1
+
+
+# ── _resolve_size arg shortfall warning ──────────────────────────────────
+
+
+def test_resolve_size_arg_shortfall_logs_warning(caplog):
+    """Catalog expects size at index 2 but call has only 1 arg: warning logged."""
+    allocators = {"os_alloc_mem": {"index": 2}}
+    target = FakeVarnode(int("00406230", 16), size=4, space="ram", addr="00406230")
+    output = FakeVarnode(0x200)
+    call = FakeOp("CALL", output, [target, const(64)])
+
+    hf = fake_high_function([call])
+    func = fake_func(name="test_func")
+    func_obj = SimpleNamespace(getName=lambda: "os_alloc_mem")
+    program = fake_program(functions={"00406230": func_obj})
+    namer = VarnodeNamer()
+    for op in [call]:
+        out = op.getOutput()
+        if out is not None and not out.isConstant():
+            namer.id_for(out)
+        for inp in op.getInputs():
+            if inp is not None and not inp.isConstant():
+                namer.id_for(inp)
+
+    with caplog.at_level(logging.WARNING, logger="ghidra_decomp.alloc_map.builder"):
+        entries = build_alloc_entries(hf, func, program, namer, allocators, [call])
+
+    assert len(entries) == 1
+    assert entries[0]["size_expr"] == "unknown"
+    assert any(
+        "catalog expects size" in r.message and r.levelno >= logging.WARNING
+        for r in caplog.records
+    )

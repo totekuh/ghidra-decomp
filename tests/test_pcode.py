@@ -1151,6 +1151,9 @@ class _FakeAddress:
     def toString(self):
         return self._name
 
+    def getOffset(self):
+        return self._int
+
 
 class FakeMemory:
     def __init__(
@@ -1295,6 +1298,42 @@ def test_read_unsigned_8_byte_pointer():
     memory = FakeMemory({"00402000": (0x00401000, 8)}, writable=False)
     addr = _FakeAddress("00402000")
     assert _read_unsigned(memory, addr, 8) == 0x00401000
+
+
+def test_read_unsigned_skips_null_page_addresses():
+    """Null-page addresses short-circuit to None before any getByte call."""
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    memory = FakeMemory({"00000008": (0xDEAD, 4)}, writable=False)
+
+    def broken_getByte(*args, **kwargs):
+        raise RuntimeError("getByte should not be called for null-page addresses")
+
+    memory.getByte = broken_getByte
+    assert _read_unsigned(memory, _FakeAddress("00000008"), 4) is None
+
+
+def test_read_unsigned_null_page_boundary():
+    """Offsets below 0x1000 are skipped; 0x1000 and above are read normally."""
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    below = FakeMemory({"00000fff": (0xAB, 1)}, writable=False)
+    assert _read_unsigned(below, _FakeAddress("00000fff"), 1) is None
+
+    at = FakeMemory({"00001000": (0xCAFE, 2)}, writable=False)
+    assert _read_unsigned(at, _FakeAddress("00001000"), 2) == 0xCAFE
+
+
+def test_read_unsigned_no_warning_on_null_page(caplog):
+    """A skipped null-page read emits no log record (no exception path taken)."""
+    import logging
+
+    from ghidra_decomp.pcode.analysis import _read_unsigned
+
+    memory = FakeMemory({"00000010": (0x1, 4)}, writable=False)
+    with caplog.at_level(logging.DEBUG):
+        assert _read_unsigned(memory, _FakeAddress("00000010"), 4) is None
+    assert not caplog.records
 
 
 def test_dwarf_param_type_overrides_generic_uchar_pointer():

@@ -655,12 +655,15 @@ def _read_unsigned(mem, addr, size: int) -> int | None:
     """Read ``size`` little-/big-endian-agnostic bytes as an unsigned int."""
     if size <= 0 or size > 8:
         return None
+    # Skip null-page addresses — PDB vtable offsets that don't map to real memory.
+    if addr.getOffset() < 0x1000:
+        return None
     try:
         raw = bytearray(size)
         for i in range(size):
             raw[i] = mem.getByte(addr.add(i)) & 0xFF
     except Exception:  # noqa: BLE001
-        _log.warning("failed to read memory bytes at address", exc_info=True)
+        _log.debug("failed to read memory bytes at address", exc_info=True)
         return None
     big_endian = bool(mem.isBigEndian())
     order = raw if big_endian else bytes(reversed(raw))

@@ -3,9 +3,20 @@
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+_warned_size_mismatch: set[str] = set()
+_warn_lock = threading.Lock()
+
+
+def reset_size_mismatch_warnings() -> None:
+    """Clear the per-callee size-mismatch dedupe set (for in-process reuse)."""
+    with _warn_lock:
+        _warned_size_mismatch.clear()
+
 
 from ..pcode import (
     CALL_OPS,
@@ -56,13 +67,17 @@ def build_alloc_entries(
         inputs = op_inputs(op)
         size_info = _resolve_size(inputs, size_spec, namer)
         if size_spec is not None and size_info["size_expr"] == "unknown":
-            logger.warning(
-                "%s at %s: catalog expects size at %s but call has %d args",
-                callee_name,
-                callee_addr,
-                size_spec,
-                len(inputs) - 1,
-            )
+            with _warn_lock:
+                first = callee_name not in _warned_size_mismatch
+                _warned_size_mismatch.add(callee_name)
+            if first:
+                logger.debug(
+                    "%s at %s: catalog expects size at %s but call has %d args",
+                    callee_name,
+                    callee_addr,
+                    size_spec,
+                    len(inputs) - 1,
+                )
 
         output_vn = op.getOutput()
         output_vn_id: str | None = None

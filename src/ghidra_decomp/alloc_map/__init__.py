@@ -13,7 +13,12 @@ Must stay importable without Ghidra: every function takes already-live objects
 and only calls methods on them, so unit tests can drive it with fakes.
 """
 
-from .builder import build_alloc_entries, build_stack_alloc_entries, serialize_alloc_map
+from .builder import (
+    build_alloc_entries,
+    build_stack_alloc_entries,
+    reset_size_mismatch_warnings,
+    serialize_alloc_map,
+)
 from .catalog import ALLOC_MAP_SCHEMA_VERSION, DEFAULT_ALLOCATORS, load_allocators
 from .wrapper_resolution import (
     build_wrapper_entries,
@@ -30,5 +35,6 @@ __all__ = [
     "build_wrapper_entries",
     "detect_wrappers_from_candidates",
     "load_allocators",
+    "reset_size_mismatch_warnings",
     "serialize_alloc_map",
 ]

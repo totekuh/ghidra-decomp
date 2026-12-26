@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 
 import tree_sitter as ts
@@ -104,6 +105,22 @@ def braces_balanced(source: str) -> bool:
 def is_parseable(source: str) -> bool:
     tree = parse(source)
     return not tree.root_node.has_error
+
+
+_LABEL_BEFORE_BRACE = re.compile(r"(?m)^([ \t]*[A-Za-z_]\w*:)[ \t]*\n([ \t]*\})")
+
+
+def normalize_labels(source: str) -> str:
+    """Insert an empty statement after a label that precedes a closing brace.
+
+    Ghidra emits ``LAB_x:`` immediately before ``}`` (an empty labeled
+    statement), which the tree-sitter C grammar rejects as a syntax error,
+    causing every polish transform to revert.  Turning ``LAB_x:\\n}`` into
+    ``LAB_x: ;\\n}`` makes the function parse without changing behavior.  A
+    label followed by a real statement is left untouched, and ``//`` comment
+    lines cannot match (they start with ``/``).
+    """
+    return _LABEL_BEFORE_BRACE.sub(r"\1 ;\n\2", source)
 
 
 def apply_edits(source: str, edits: list[tuple[int, int, str]]) -> str:

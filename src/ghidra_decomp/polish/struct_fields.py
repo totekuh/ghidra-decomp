@@ -108,7 +108,7 @@ def _detect_field_access(node) -> tuple[str, int, str, Any] | None:
             if right.type == "number_literal":
                 offset_val = _parse_number(node_text(right))
 
-            if base_name is not None and offset_val is not None:
+            if base_name is not None and offset_val is not None and offset_val >= 0:
                 return base_name, offset_val, field_type, node
 
     return None
@@ -188,6 +188,8 @@ def synthesize_struct_fields(c_code: str) -> str:
             )
 
             for offset, _field_type, ptr_node in access_list:
+                if offset not in filtered_offsets:
+                    continue
                 replacement = f"(({struct_name} *){base_name})->field_0x{offset:x}"
                 all_edits.append((ptr_node.start_byte, ptr_node.end_byte, replacement))
 

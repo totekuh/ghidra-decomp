@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
+
 from ghidra_decomp.polish import polish
-from ghidra_decomp.polish._parser import is_parseable
+from ghidra_decomp.polish._parser import is_parseable, normalize_labels
 from ghidra_decomp.polish.bool_simplify import simplify_booleans
 from ghidra_decomp.polish.compound_assign import simplify_compound_assignments
 from ghidra_decomp.polish.dead_vars import eliminate_dead_variables
@@ -1314,3 +1316,124 @@ DONE:
 """
     result = reduce_gotos(code)
     assert result == code  # consequence is not a sole goto
+
+
+def test_normalize_labels_inserts_empty_statement_before_brace():
+    assert normalize_labels("LAB_x:\n}") == "LAB_x: ;\n}"
+
+
+def test_normalize_labels_indented_label_and_brace():
+    src = "  do {\n    foo();\n  LAB_1:\n  } while (x);\n"
+    assert normalize_labels(src) == "  do {\n    foo();\n  LAB_1: ;\n  } while (x);\n"
+
+
+def test_normalize_labels_leaves_label_with_statement_untouched():
+    src = "LAB_x:\n  return 0;\n}"
+    assert normalize_labels(src) == src
+
+
+def test_normalize_labels_ignores_line_comment():
+    src = "// note:\n}"
+    assert normalize_labels(src) == src
+
+
+def test_label_before_brace_unparseable_until_normalized():
+    code = """\
+void f(int *p) {
+  do {
+    *p = 1;
+LAB_0:
+  } while (*p != 0);
+}
+"""
+    assert not is_parseable(code)
+    assert is_parseable(normalize_labels(code))
+
+
+def test_polish_handles_label_before_brace():
+    code = """\
+void f(int *p) {
+  do {
+    *p = 1;
+LAB_0:
+  } while (*p != 0);
+}
+"""
+    result, flag = polish(code)
+    assert flag is True
+    assert is_parseable(result)
+
+
+def test_struct_field_skips_negative_offset():
+    code = """\
+void f(void *p) {
+    int a = *(int *)((int)p + -2);
+    int b = *(int *)((int)p + -1);
+    int c = *(int *)((int)p + 0x10);
+    int d = *(int *)((int)p + 0x14);
+    use(a, b, c, d);
+}
+"""
+    result = _sf(code)
+    assert is_parseable(result)
+    assert "field_0x-" not in result
+    # negative-offset accesses are not fields; left as raw derefs
+    assert "+ -2" in result
+    assert "+ -1" in result
+    # positive offsets are still synthesized
+    assert "->field_0x10" in result
+    assert "->field_0x14" in result
+
+
+def test_struct_field_negative_offsets_never_emit_invalid_identifier():
+    for neg in (-8, -2, -1):
+        code = f"""\
+void f(void *p) {{
+    int a = *(int *)((int)p + {neg});
+    int b = *(int *)((int)p + 0x10);
+    int c = *(int *)((int)p + 0x14);
+    use(a, b, c);
+}}
+"""
+        result = _sf(code)
+        assert "field_0x-" not in result
+        assert is_parseable(result)
+
+
+def test_struct_field_omits_conflicting_offset_from_rewrite():
+    # offset 8 is read with conflicting pointed-to types (int vs char) -> dropped
+    # from the typedef; it must not be rewritten to a member that does not exist.
+    code = """\
+void f(void *p) {
+    int a = *(int *)((int)p + 8);
+    char b = *(char *)((int)p + 8);
+    int c = *(int *)((int)p + 0x10);
+    int d = *(int *)((int)p + 0x14);
+    use(a, b, c, d);
+}
+"""
+    result = _sf(code)
+    assert is_parseable(result)
+    assert "->field_0x8" not in result
+    assert "field_0x8;" not in result
+    assert "(int)p + 8" in result  # conflicting access stays a raw deref
+    assert "->field_0x10" in result
+    assert "->field_0x14" in result
+    declared = set(re.findall(r"field_0x([0-9a-f]+);", result))
+    used = set(re.findall(r"->field_0x([0-9a-f]+)", result))
+    assert used <= declared  # no rewrite references an undeclared member
+
+
+def test_polish_handles_negative_struct_offset():
+    code = """\
+void f(void *p) {
+    int a = *(int *)((int)p + -2);
+    int b = *(int *)((int)p + 0x10);
+    int c = *(int *)((int)p + 0x14);
+    use(a, b, c);
+}
+"""
+    result, flag = polish(code)
+    assert flag is True
+    assert is_parseable(result)
+    assert "field_0x-" not in result

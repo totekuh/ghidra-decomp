@@ -28,6 +28,7 @@ from ghidra_decomp.alloc_map import (
     build_wrapper_entries,
     detect_wrappers_from_candidates,
     load_allocators,
+    reset_size_mismatch_warnings,
     serialize_alloc_map,
 )
 from ghidra_decomp.pcode import VarnodeNamer
@@ -1781,13 +1782,10 @@ def test_varnode_key_fallback_no_defop():
 # ── _resolve_size arg shortfall warning ──────────────────────────────────
 
 
-def test_resolve_size_arg_shortfall_logs_warning(caplog):
-    """Catalog expects size at index 2 but call has only 1 arg: warning logged."""
-    allocators = {"os_alloc_mem": {"index": 2}}
+def _size_shortfall_call():
     target = FakeVarnode(int("00406230", 16), size=4, space="ram", addr="00406230")
     output = FakeVarnode(0x200)
     call = FakeOp("CALL", output, [target, const(64)])
-
     hf = fake_high_function([call])
     func = fake_func(name="test_func")
     func_obj = SimpleNamespace(getName=lambda: "os_alloc_mem")
@@ -1800,16 +1798,43 @@ def test_resolve_size_arg_shortfall_logs_warning(caplog):
         for inp in op.getInputs():
             if inp is not None and not inp.isConstant():
                 namer.id_for(inp)
+    return hf, func, program, namer, call
 
-    with caplog.at_level(logging.WARNING, logger="ghidra_decomp.alloc_map.builder"):
+
+def test_resolve_size_arg_shortfall_logs_debug(caplog):
+    """Catalog expects size at index 2 but call has only 1 arg: debug logged."""
+    reset_size_mismatch_warnings()
+    allocators = {"os_alloc_mem": {"index": 2}}
+    hf, func, program, namer, call = _size_shortfall_call()
+
+    with caplog.at_level(logging.DEBUG, logger="ghidra_decomp.alloc_map.builder"):
         entries = build_alloc_entries(hf, func, program, namer, allocators, [call])
 
     assert len(entries) == 1
     assert entries[0]["size_expr"] == "unknown"
-    assert any(
-        "catalog expects size" in r.message and r.levelno >= logging.WARNING
-        for r in caplog.records
-    )
+    matches = [r for r in caplog.records if "catalog expects size" in r.message]
+    assert len(matches) == 1
+    assert matches[0].levelno == logging.DEBUG
+
+
+def test_resolve_size_arg_shortfall_dedupes_per_callee(caplog):
+    """The size-mismatch log fires once per callee, not once per call site."""
+    reset_size_mismatch_warnings()
+    allocators = {"os_alloc_mem": {"index": 2}}
+
+    with caplog.at_level(logging.DEBUG, logger="ghidra_decomp.alloc_map.builder"):
+        for _ in range(3):
+            hf, func, program, namer, call = _size_shortfall_call()
+            build_alloc_entries(hf, func, program, namer, allocators, [call])
+
+    matches = [r for r in caplog.records if "catalog expects size" in r.message]
+    assert len(matches) == 1
+
+    reset_size_mismatch_warnings()
+    with caplog.at_level(logging.DEBUG, logger="ghidra_decomp.alloc_map.builder"):
+        hf, func, program, namer, call = _size_shortfall_call()
+        build_alloc_entries(hf, func, program, namer, allocators, [call])
+    assert sum("catalog expects size" in r.message for r in caplog.records) == 2
 
 
 def test_resolve_size_raises_on_unknown_spec_keys():

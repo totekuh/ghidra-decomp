@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from ._parser import braces_balanced, has_error, parse
+from ._parser import braces_balanced, has_error, normalize_labels, parse
 from .prelude import inject_prelude, strip_prelude
 
 logger = logging.getLogger(__name__)
@@ -57,10 +57,14 @@ def polish(c_code: str, *, skip: bool = False) -> tuple[str, bool]:
         return c_code, False
 
     transforms = _register_transforms()
-    with_prelude = inject_prelude(c_code)
+    normalized = normalize_labels(c_code)
+    with_prelude = inject_prelude(normalized)
 
     current = with_prelude
-    any_changed = False
+    # A label-before-brace normalization is itself a change worth keeping: it
+    # makes an otherwise-unparseable function parseable even when no transform
+    # fires, so the original (broken) C is not returned in its place.
+    any_changed = normalized != c_code
 
     for name, transform in transforms:
         try:

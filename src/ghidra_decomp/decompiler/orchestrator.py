@@ -223,6 +223,9 @@ def decompile_binary(
     alloc_map_config: Path | None = None,
 ) -> None:
     """Decompile a binary and write structured output."""
+    from ..alloc_map.builder import reset_size_mismatch_warnings
+
+    reset_size_mismatch_warnings()
     binary = binary.resolve()
     output = output.resolve()
     if binary.stat().st_size == 0:

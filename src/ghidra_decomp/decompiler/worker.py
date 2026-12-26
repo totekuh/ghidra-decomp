@@ -18,9 +18,11 @@ from ghidra_decomp.alloc_map import (
 from ghidra_decomp.alloc_map.tracing import _follow_output
 from ghidra_decomp.artifacts import SCHEMA_VERSION
 from ghidra_decomp.decompiler.constants import (
+    STATUS_EXTERNAL,
     STATUS_FAILED,
     STATUS_FALLBACK,
     STATUS_SUCCESS,
+    STATUSES,
 )
 from ghidra_decomp.pcode import (
     CALL_OPS,
@@ -46,7 +48,7 @@ def _is_timeout_error(error: object) -> bool:
 
 def _summarize_statuses(records: list[dict]) -> dict:
     """Summarize per-function outcomes into the manifest's counts block."""
-    tally = dict.fromkeys((STATUS_SUCCESS, STATUS_FALLBACK, STATUS_FAILED), 0)
+    tally = dict.fromkeys(STATUSES, 0)
     skipped = 0
     for record in records:
         decompilation = record.get("decompilation", {})
@@ -62,6 +64,7 @@ def _summarize_statuses(records: list[dict]) -> dict:
         "successful": tally[STATUS_SUCCESS],
         "fallback": tally[STATUS_FALLBACK],
         "failed": tally[STATUS_FAILED],
+        "external": tally[STATUS_EXTERNAL],
         "skipped": skipped,
     }
 
@@ -86,6 +89,14 @@ def _thunk_target(func) -> dict | None:
         "name": thunked.getName(),
         "address": thunked.getEntryPoint().toString(),
     }
+
+
+def _is_external_thunk(func) -> bool:
+    """Tell whether a function only stands in for an imported symbol."""
+    if not func.isThunk():
+        return False
+    thunked = func.getThunkedFunction(True)
+    return thunked is not None and bool(thunked.isExternal())
 
 
 def _decompiler_notes(c_code: str) -> list[dict]:

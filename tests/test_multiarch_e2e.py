@@ -49,6 +49,7 @@ EXPECTED_COUNTS = {
     "successful": 5,
     "fallback": 0,
     "failed": 0,
+    "external": 0,
     "skipped": 0,
 }
 EXPECTED_FUNCTION_SIZES = {
@@ -224,13 +225,16 @@ def test_architecture_metadata_manifest_and_indexes(architecture_corpus):
     counts = manifest["counts"]
     # Outcomes partition the corpus. Reuse overlaps them and is bounded by it.
     assert counts["discovered"] == (
-        counts["successful"] + counts["fallback"] + counts["failed"]
+        counts["successful"]
+        + counts["fallback"]
+        + counts["failed"]
+        + counts["external"]
     )
     assert counts["skipped"] <= counts["discovered"]
     assert len(metadata["fallback_functions"]) == counts["fallback"]
     assert len(metadata["failed_functions"]) == counts["failed"]
     reported = {record["decompilation"]["status"] for record in functions}
-    assert reported <= {"success", "fallback", "failed", "skipped"}
+    assert reported <= {"success", "fallback", "failed", "external", "skipped"}
     for fingerprint in manifest["fingerprints"].values():
         assert (
             build_fingerprint(fingerprint["input"], fingerprint["analysis"])

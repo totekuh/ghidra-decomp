@@ -2,6 +2,7 @@
 
 from ghidra_decomp.decompiler.constants import (
     PROJECT_NAME,
+    STATUS_EXTERNAL,
     STATUS_FAILED,
     STATUS_FALLBACK,
     STATUS_SUCCESS,
@@ -92,6 +93,7 @@ from ghidra_decomp.decompiler.worker import (
     _func_header_comment,
     _high_function_locals,
     _high_local_record,
+    _is_external_thunk,
     _is_timeout_error,
     _serialize_pcode,
     _summarize_statuses,
@@ -101,6 +103,7 @@ from ghidra_decomp.decompiler.worker import (
 __all__ = [
     "PROJECT_NAME",
     "STATUSES",
+    "STATUS_EXTERNAL",
     "STATUS_FAILED",
     "STATUS_FALLBACK",
     "STATUS_SUCCESS",
@@ -137,6 +140,7 @@ __all__ = [
     "_function_aliases",
     "_high_function_locals",
     "_high_local_record",
+    "_is_external_thunk",
     "_is_timeout_error",
     "_mark_entry",
     "_packing_record",

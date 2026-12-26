@@ -453,6 +453,21 @@ function is recorded as `failed`, which `--resume` retries on a later run. Eithe
 the C artifact contains the error and the normal assembly artifact remains available
 for analysis.
 
-`successful`, `fallback`, and `failed` partition the discovered functions. `skipped`
+A thunk that stands in for an imported symbol has no code in the binary, so there is
+nothing to decompile. It is recorded as `external`, with a null `error`, and is not a
+failure.
+
+`successful`, `fallback`, `failed`, and `external` partition the exported functions. `skipped`
 counts the reused subset and overlaps them: it answers how much work a run avoided,
 not how a function ended.
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | At least one function decompiled, or there was nothing to decompile |
+| 1 | The run itself failed: empty or unreadable input, or a Ghidra error |
+| 2 | No function could be decompiled, or `--strict` was given and at least one function is `failed`; also command-line usage errors |
+
+A partial failure exits 0 by default. Check `counts.failed` in the manifest, or pass
+`--strict`, to detect it. Reverted polish transforms never affect the exit code.

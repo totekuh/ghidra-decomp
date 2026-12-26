@@ -22,6 +22,7 @@ def manifest_dir(tmp_path: Path) -> Path:
             "successful": 45,
             "fallback": 3,
             "failed": 2,
+            "external": 4,
             "skipped": 5,
         },
     }
@@ -39,6 +40,7 @@ def test_build_json_summary_reads_manifest(manifest_dir: Path) -> None:
     assert result["functions_successful"] == 45
     assert result["functions_fallback"] == 3
     assert result["functions_failed"] == 2
+    assert result["functions_external"] == 4
     assert result["functions_reused"] == 5
     assert result["manifest"] == str(manifest_dir / "manifest.json")
     assert "version" in result
@@ -79,7 +81,7 @@ def test_json_flag_decompile_outputs_json(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("ghidra_decomp.cli.main_cmd.decompile_binary", fake_decompile)
 
     result = CliRunner().invoke(main, [str(binary), "-o", str(output), "--json"])
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 0, result.output
 
     parsed = json.loads(result.output)
     assert parsed["functions_total"] == 10
@@ -87,6 +89,50 @@ def test_json_flag_decompile_outputs_json(tmp_path: Path, monkeypatch) -> None:
     assert parsed["functions_failed"] == 1
     assert "Binary:" not in result.output
     assert "Done." not in result.output
+
+
+@pytest.mark.parametrize(
+    ("counts", "flags", "expected"),
+    [
+        ({"successful": 8, "failed": 1}, [], 0),
+        ({"successful": 8, "failed": 1}, ["--strict"], 2),
+        ({"successful": 8, "fallback": 1}, ["--strict"], 0),
+        ({"successful": 8, "external": 9}, ["--strict"], 0),
+        ({"failed": 3}, [], 2),
+        ({"fallback": 3}, [], 2),
+        ({"failed": 3, "external": 9}, [], 2),
+        ({"external": 9}, ["--strict"], 0),
+        ({}, [], 0),
+    ],
+)
+def test_exit_code_reflects_function_outcomes(
+    tmp_path: Path, monkeypatch, counts: dict, flags: list[str], expected: int
+) -> None:
+    binary = tmp_path / "test.bin"
+    binary.write_bytes(b"\x00" * 64)
+    output = tmp_path / "out"
+
+    def fake_decompile(bin_path, out_path, **kwargs):
+        out_path.mkdir(parents=True, exist_ok=True)
+        (out_path / "manifest.json").write_text(
+            json.dumps({"status": "complete", "counts": counts}), encoding="utf-8"
+        )
+
+    monkeypatch.setattr("ghidra_decomp.cli.main_cmd.decompile_binary", fake_decompile)
+
+    result = CliRunner().invoke(main, [str(binary), "-o", str(output), *flags])
+    assert result.exit_code == expected, result.output
+    nothing_decompiled = expected == 2 and not counts.get("successful")
+    assert ("no function could be decompiled" in result.stderr) == nothing_decompiled
+
+
+def test_empty_input_exits_nonzero(tmp_path: Path) -> None:
+    binary = tmp_path / "empty.bin"
+    binary.touch()
+
+    result = CliRunner().invoke(main, [str(binary), "-o", str(tmp_path / "out")])
+    assert result.exit_code == 1
+    assert "Input file is empty" in result.output
 
 
 def test_json_flag_kernel_gdt_outputs_json(tmp_path: Path, monkeypatch) -> None:

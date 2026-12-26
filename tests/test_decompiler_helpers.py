@@ -7,6 +7,7 @@ import click
 import pytest
 
 from ghidra_decomp.decompiler import (
+    STATUS_EXTERNAL,
     STATUS_FAILED,
     STATUS_FALLBACK,
     STATUS_SUCCESS,
@@ -28,6 +29,7 @@ from ghidra_decomp.decompiler import (
     _function_aliases,
     _high_function_locals,
     _high_local_record,
+    _is_external_thunk,
     _mark_entry,
     _parse_address,
     _run_analysis,
@@ -404,25 +406,31 @@ def test_status_summary_counts_every_decompilation_outcome():
         _status_record("2000", STATUS_SUCCESS, reused=True),
         _status_record("3000", STATUS_FALLBACK),
         _status_record("4000", STATUS_FAILED),
+        _status_record("5000", STATUS_EXTERNAL),
     ]
 
     counts = _summarize_statuses(records)
 
     assert counts == {
-        "discovered": 4,
+        "discovered": 5,
         "successful": 2,
         "fallback": 1,
         "failed": 1,
+        "external": 1,
         "skipped": 1,
     }
     # Outcomes partition the corpus; reuse is a separate dimension that overlaps
     # them, so it is deliberately excluded from this identity.
     assert counts["discovered"] == (
-        counts["successful"] + counts["fallback"] + counts["failed"]
+        counts["successful"]
+        + counts["fallback"]
+        + counts["failed"]
+        + counts["external"]
     )
     assert counts["skipped"] <= counts["discovered"]
     assert _addresses_with_status(records, STATUS_FAILED) == ["4000"]
     assert _addresses_with_status(records, STATUS_FALLBACK) == ["3000"]
+    assert _addresses_with_status(records, STATUS_EXTERNAL) == ["5000"]
 
 
 def test_status_summary_counts_reuse_independently_of_outcome():
@@ -451,6 +459,7 @@ def test_status_summary_of_an_empty_corpus_is_all_zero():
         "successful": 0,
         "fallback": 0,
         "failed": 0,
+        "external": 0,
         "skipped": 0,
     }
 
@@ -460,6 +469,16 @@ def _thunk(target=None, is_thunk=True):
         isThunk=lambda: is_thunk,
         getThunkedFunction=lambda recursive: target,
     )
+
+
+def test_only_a_thunk_to_an_imported_symbol_is_external():
+    imported = SimpleNamespace(isExternal=lambda: True)
+    internal = SimpleNamespace(isExternal=lambda: False)
+
+    assert _is_external_thunk(_thunk(imported))
+    assert not _is_external_thunk(_thunk(internal))
+    assert not _is_external_thunk(_thunk(None))
+    assert not _is_external_thunk(_thunk(imported, is_thunk=False))
 
 
 def test_a_thunk_records_its_target_name_and_address():

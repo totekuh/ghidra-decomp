@@ -321,6 +321,30 @@ class TestRebase:
         )
 
 
+# ---- Exit code tests ----
+
+
+def test_imported_functions_do_not_fail_a_strict_run(tmp_path):
+    out = tmp_path / "out"
+    result = run_export(SAMPLE_BIN, out, "--strict", check=False)
+    assert result.returncode == 0, result.stderr
+
+    counts = json.loads((out / "manifest.json").read_text())["counts"]
+    assert counts["failed"] == 0
+    assert counts["external"] > 0
+
+    records = json.loads((out / "functions.json").read_text())
+    external = [r for r in records if r["decompilation"]["status"] == "external"]
+    assert len(external) == counts["external"]
+    for record in external:
+        assert record["is_thunk"]
+        assert record["instruction_count"] == 0
+        assert record["decompilation"]["error"] is None
+        source = (out / record["artifacts"]["pseudocode"]).read_text()
+        assert "// EXTERNAL:" in source
+        assert "DECOMPILATION FAILED" not in source
+
+
 # ---- Error handling tests ----
 
 

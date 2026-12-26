@@ -18,6 +18,7 @@ from ghidra_decomp.artifacts import (
     sha256_file,
 )
 from ghidra_decomp.decompiler.constants import (
+    STATUS_EXTERNAL,
     STATUS_FAILED,
     STATUS_FALLBACK,
     STATUS_SUCCESS,
@@ -37,6 +38,7 @@ from ghidra_decomp.decompiler.worker import (
     _decompiler_notes,
     _failure_comment,
     _func_header_comment,
+    _is_external_thunk,
 )
 
 
@@ -163,7 +165,11 @@ def write_function_artifacts(
         notes: list[dict] = []
         polished = False
         indirect_calls: list[dict] = []
-        if not assembly:
+        if not assembly and _is_external_thunk(func):
+            status = STATUS_EXTERNAL
+            error = None
+            content = header + "// EXTERNAL: imported symbol, no code in this binary\n"
+        elif not assembly:
             status = STATUS_FAILED
             error = "function contains no instructions"
             content = header + _failure_comment(error)

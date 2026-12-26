@@ -84,9 +84,22 @@ def _build_json_summary(binary: Path, output: Path) -> dict:
         "functions_successful": counts.get("successful", 0),
         "functions_fallback": counts.get("fallback", 0),
         "functions_failed": counts.get("failed", 0),
+        "functions_external": counts.get("external", 0),
         "functions_reused": counts.get("skipped", 0),
         "manifest": str(manifest_path),
     }
+
+
+def _exit_code(counts: dict, *, strict: bool) -> int:
+    """Map a finished run's function counts to the process exit code."""
+    successful = counts.get("successful", 0)
+    failed = counts.get("failed", 0)
+    attempted = successful + counts.get("fallback", 0) + failed
+    if attempted and not successful:
+        return 2
+    if strict and failed:
+        return 2
+    return 0
 
 
 # ── Export command (the main command) ────────────────────────────────
@@ -369,6 +382,13 @@ def _build_json_summary(binary: Path, output: Path) -> dict:
     "(skip full tree scan).",
 )
 @click.option(
+    "--strict",
+    is_flag=True,
+    default=False,
+    help="Exit 2 if any function failed to decompile. By default a run exits 2 "
+    "only when no function could be decompiled.",
+)
+@click.option(
     "--json",
     "json_output",
     is_flag=True,
@@ -415,6 +435,7 @@ def main(
     arch: str | None,
     kernel_config: Path | None,
     no_tree_headers: bool,
+    strict: bool,
     json_output: bool,
 ) -> None:
     """Decompile BINARY into a browsable source tree.
@@ -550,11 +571,14 @@ def main(
 
         manifest_path = output / "manifest.json"
         if manifest_path.exists():
-            _counts = json.loads(manifest_path.read_text(encoding="utf-8")).get(
+            counts = json.loads(manifest_path.read_text(encoding="utf-8")).get(
                 "counts", {}
             )
-            if _counts.get("failed", 0) > 0:
-                sys.exit(2)
+            code = _exit_code(counts, strict=strict)
+            if code and not counts.get("successful", 0):
+                click.echo("Error: no function could be decompiled", err=True)
+            if code:
+                sys.exit(code)
     except Exception as exc:
         if json_output:
             click.echo(json.dumps({"error": str(exc)}))

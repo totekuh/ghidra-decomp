@@ -25,7 +25,11 @@ from ghidra_decomp.artifacts import (
     fsync_tree,
     sha256_file,
 )
-from ghidra_decomp.decompiler.constants import STATUS_FAILED, STATUS_FALLBACK
+from ghidra_decomp.decompiler.constants import (
+    STATUS_EXTERNAL,
+    STATUS_FAILED,
+    STATUS_FALLBACK,
+)
 from ghidra_decomp.decompiler.export.secondary import (
     _export_cpp,
     _export_gzf,
@@ -139,9 +143,11 @@ def write_indexes_and_manifest(
         "num_successful": counts["successful"],
         "num_fallback": counts["fallback"],
         "num_failed": counts["failed"],
+        "num_external": counts["external"],
         "num_skipped": counts["skipped"],
         "fallback_functions": _addresses_with_status(records, STATUS_FALLBACK),
         "failed_functions": _addresses_with_status(records, STATUS_FAILED),
+        "external_functions": _addresses_with_status(records, STATUS_EXTERNAL),
         "counts": counts,
     }
 
@@ -359,6 +365,7 @@ def write_indexes_and_manifest(
         f"Wrote {counts['successful']} functions, "
         f"{counts['fallback']} fallback, "
         f"{counts['failed']} failed, "
+        f"{counts['external']} external, "
         f"{len(strings)} strings, "
         f"{len(imports)} imports, "
         f"{len(exports)} exports, "

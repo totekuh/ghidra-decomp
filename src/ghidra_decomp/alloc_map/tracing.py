@@ -12,11 +12,79 @@ _FOLLOW_OUTPUT_MAX_ITERATIONS = 10_000
 from ..pcode import (
     CALL_OPS,
     VarnodeNamer,
-    _varnode_key,  # noqa: F401 — re-exported for wrappers.py
+    _varnode_key,
     op_inputs,
     space_name,
 )
 from ..struct_map import _strip_pointer
+
+# Ops that forward a value unchanged (or through a trivial reinterpretation), so
+# backward tracing can walk past them to the originating varnode.  Shared with
+# wrappers.py, which re-imports both names from here to avoid a circular import
+# (wrappers already depends on tracing).
+_PASSTHROUGH_OPS = frozenset(
+    {"COPY", "CAST", "INT_ZEXT", "INT_SEXT", "SUBPIECE", "MULTIEQUAL"}
+)
+
+
+def _trace_backward(varnode, seen=None) -> Any:
+    """Walk backward through COPY/CAST-only chains to the origin varnode.
+
+    Returns the origin varnode.  Stops at the first non-passthrough defining
+    op or at a varnode with no def (a function input or constant).
+    """
+    current = varnode
+    if seen is None:
+        seen = set()
+    while True:
+        try:
+            key = _varnode_key(current)
+        except Exception:
+            logger.warning("failed to key varnode in backward trace", exc_info=True)
+            return current
+        if key in seen:
+            return current
+        seen.add(key)
+        defop = current.getDef() if not current.isConstant() else None
+        if defop is None:
+            return current
+        mnemonic = str(defop.getMnemonic())
+        if mnemonic not in _PASSTHROUGH_OPS:
+            return current
+        inputs = op_inputs(defop)
+        if not inputs:
+            return current
+        if mnemonic == "MULTIEQUAL":
+            origins = []
+            for inp in inputs:
+                if inp is None:
+                    continue
+                origins.append(_trace_backward(inp, seen=set(seen)))
+            if not origins:
+                return current
+            try:
+                keys = {_varnode_key(o) for o in origins}
+            except Exception:  # noqa: BLE001
+                return current
+            if len(keys) == 1:
+                return origins[0]
+            return current
+        current = inputs[0]
+
+
+def _const_value(arg) -> int | None:
+    """Return the constant value of a size argument, else None.
+
+    Handles a constant that reaches the call through COPY/CAST/extension ops
+    (``_trace_backward``) and is not folded into a constant varnode at the call
+    site, which happens on some architectures.
+    """
+    if arg.isConstant():
+        return int(arg.getOffset())
+    origin = _trace_backward(arg)
+    if origin.isConstant():
+        return int(origin.getOffset())
+    return None
 
 
 def _resolve_callee(op, program, fm) -> tuple[str | None, str | None]:
@@ -55,12 +123,9 @@ def _resolve_size(
         if idx >= len(args):
             return {"size": None, "size_expr": "unknown", "size_vn": None}
         arg = args[idx]
-        if arg.isConstant():
-            return {
-                "size": int(arg.getOffset()),
-                "size_expr": "const",
-                "size_vn": None,
-            }
+        const = _const_value(arg)
+        if const is not None:
+            return {"size": const, "size_expr": "const", "size_vn": None}
         return {
             "size": None,
             "size_expr": "variable",
@@ -71,10 +136,11 @@ def _resolve_size(
         idx_a, idx_b = size_spec["product"]
         if idx_a >= len(args) or idx_b >= len(args):
             return {"size": None, "size_expr": "unknown", "size_vn": None}
-        arg_a, arg_b = args[idx_a], args[idx_b]
-        if arg_a.isConstant() and arg_b.isConstant():
+        const_a = _const_value(args[idx_a])
+        const_b = _const_value(args[idx_b])
+        if const_a is not None and const_b is not None:
             return {
-                "size": int(arg_a.getOffset()) * int(arg_b.getOffset()),
+                "size": const_a * const_b,
                 "size_expr": "product",
                 "size_vn": None,
             }
@@ -344,6 +410,97 @@ def _follow_output(
                 returned = True
 
     return stores, passed_to, returned
+
+
+def _signed_offset(value: int, size_bytes: int) -> int:
+    """Interpret a raw varnode/address offset as a signed stack frame offset."""
+    if size_bytes <= 0:
+        return value
+    bits = 8 * size_bytes
+    mask = (1 << bits) - 1
+    v = value & mask
+    if v >= 1 << (bits - 1):
+        v -= 1 << bits
+    return v
+
+
+def _out_param_pointee_offset(arg_vn, ptr_size: int) -> int | None:
+    """Stack frame offset addressed by an ``&ptr`` out-param argument, or None.
+
+    Handles the argument already being a stack varnode, or a pointer formed by
+    ``PTRSUB(sp, const)`` / ``INT_ADD(sp, const)`` (the common ``&local`` shape).
+    """
+    if arg_vn is None or arg_vn.isConstant():
+        return None
+    if space_name(arg_vn) == "stack":
+        return _signed_offset(int(arg_vn.getOffset()), ptr_size)
+    defop = arg_vn.getDef()
+    if defop is None:
+        return None
+    if str(defop.getMnemonic()) not in ("PTRSUB", "INT_ADD", "PTRADD"):
+        return None
+    inputs = op_inputs(defop)
+    if len(inputs) < 2 or inputs[1] is None or not inputs[1].isConstant():
+        return None
+    return _signed_offset(int(inputs[1].getOffset()), ptr_size)
+
+
+def _find_out_param_target(ops_raw: list, call_index: int, call_op, out_param_idx: int):
+    """Return the varnode holding the pointer written through an out-param arg.
+
+    For ``alloc(..., &ptr, ...)`` the allocated pointer is not the call's return
+    value; it is written to ``*ptr``.  When ``&ptr`` is a stack local, Ghidra
+    models the write as an INDIRECT op (tied to the CALL) whose output is the
+    stack varnode for that slot.  This matches the out-param's pointee stack
+    offset to such an INDIRECT output and returns it, or None when no unambiguous
+    match exists (so no spurious forward edges are recorded).
+    """
+    inputs = op_inputs(call_op)
+    args = inputs[1:]  # inputs[0] is the call target
+    if out_param_idx >= len(args):
+        return None
+    arg_vn = args[out_param_idx]
+    if arg_vn is None or arg_vn.isConstant():
+        return None
+    ptr_size = int(arg_vn.getSize()) or 4
+    offset = _out_param_pointee_offset(arg_vn, ptr_size)
+    if offset is None:
+        return None
+
+    try:
+        call_time = call_op.getSeqnum().getTime()
+    except Exception:
+        logger.warning("failed to get CALL seqnum for out-param trace", exc_info=True)
+        call_time = None
+
+    # INDIRECT ops for a CALL's may-modify effects are emitted directly after it;
+    # the iop constant (input 1) also references the causing op's sequence time.
+    candidates: list = []
+    for op in ops_raw[call_index + 1 :]:
+        if str(op.getMnemonic()) != "INDIRECT":
+            break
+        candidates.append(op)
+    if call_time is not None:
+        for op in ops_raw:
+            if str(op.getMnemonic()) != "INDIRECT":
+                continue
+            ii = op_inputs(op)
+            if (
+                len(ii) >= 2
+                and ii[1] is not None
+                and ii[1].isConstant()
+                and int(ii[1].getOffset()) == call_time
+                and op not in candidates
+            ):
+                candidates.append(op)
+
+    for op in candidates:
+        out = op.getOutput()
+        if out is None or space_name(out) != "stack":
+            continue
+        if _signed_offset(int(out.getOffset()), ptr_size) == offset:
+            return out
+    return None
 
 
 def _extract_struct_type(output_vn) -> str | None:

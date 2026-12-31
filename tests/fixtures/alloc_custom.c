@@ -51,6 +51,21 @@ __attribute__((noinline)) void custom_3arg_const(void) {
     g_sink = (unsigned)(size_t)buf;
 }
 
+/* Out-param allocator whose result is stored into a caller struct field.
+ * Exercises out_param tracing: the pointer written to &buf (a stack local) is
+ * followed forward to the `saved` field store (offset 16 on 32-bit targets). */
+struct outp_ctx {
+    unsigned tag;
+    char gap[12];
+    UCHAR *saved; /* offset 16 */
+};
+
+__attribute__((noinline)) void custom_3arg_field(struct outp_ctx *c) {
+    UCHAR *buf;
+    vendor_alloc_3arg((VOID *)0, &buf, 0x120);
+    c->saved = buf;
+}
+
 __attribute__((noinline)) void custom_2arg_const(void) {
     void *p = vendor_alloc_2arg((void *)0, 0x200);
     g_sink = (unsigned)(size_t)p;
@@ -61,8 +76,11 @@ __attribute__((noinline)) void custom_1arg_const(void) {
     g_sink = (unsigned)(size_t)p;
 }
 
+static struct outp_ctx g_outp_ctx;
+
 void entry(void) {
     custom_3arg_const();
+    custom_3arg_field(&g_outp_ctx);
     custom_2arg_const();
     custom_1arg_const();
 }

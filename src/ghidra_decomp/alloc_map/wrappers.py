@@ -8,56 +8,14 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 from ..pcode import CALL_OPS, op_inputs, space_name
-from .tracing import _resolve_callee, _varnode_key
-
-_PASSTHROUGH_OPS = frozenset(
-    {"COPY", "CAST", "INT_ZEXT", "INT_SEXT", "SUBPIECE", "MULTIEQUAL"}
+from .tracing import (
+    _PASSTHROUGH_OPS,
+    _resolve_callee,
+    _trace_backward,
+    _varnode_key,
 )
 
-
-def _trace_backward(varnode, seen=None) -> Any:
-    """Walk backward through COPY/CAST-only chains to the origin varnode.
-
-    Returns the origin varnode.  Stops at the first non-passthrough defining
-    op or at a varnode with no def (a function input or constant).
-    """
-    current = varnode
-    if seen is None:
-        seen = set()
-    while True:
-        try:
-            key = _varnode_key(current)
-        except Exception:
-            logger.warning("failed to key varnode in backward trace", exc_info=True)
-            return current
-        if key in seen:
-            return current
-        seen.add(key)
-        defop = current.getDef() if not current.isConstant() else None
-        if defop is None:
-            return current
-        mnemonic = str(defop.getMnemonic())
-        if mnemonic not in _PASSTHROUGH_OPS:
-            return current
-        inputs = op_inputs(defop)
-        if not inputs:
-            return current
-        if mnemonic == "MULTIEQUAL":
-            origins = []
-            for inp in inputs:
-                if inp is None:
-                    continue
-                origins.append(_trace_backward(inp, seen=set(seen)))
-            if not origins:
-                return current
-            try:
-                keys = {_varnode_key(o) for o in origins}
-            except Exception:  # noqa: BLE001
-                return current
-            if len(keys) == 1:
-                return origins[0]
-            return current
-        current = inputs[0]
+__all__ = ["_PASSTHROUGH_OPS", "_trace_backward"]
 
 
 def _collect_param_varnodes(ops_raw: list) -> list[tuple]:
@@ -180,8 +138,32 @@ _MAX_WRAPPER_CALLS = 4
 _MAX_FIXPOINT_ITERATIONS = 10_000
 
 
-def _output_is_stored(output_vn, ops_raw: list) -> bool:
-    """Check if a CALL output reaches a STORE op (not just forwarded/returned)."""
+def _store_addr_is_param_rooted(addr_vn, params: list[tuple]) -> bool:
+    """Whether a STORE destination address roots in a function parameter.
+
+    A parameter-rooted destination is caller-visible: storing the allocated
+    pointer there is a genuine escape (``*out = p``, ``caller_struct->buf = p``).
+    A ram/static/global destination is the allocator's own bookkeeping (e.g.
+    curl's memdebug table), which must not disqualify wrapper status.
+    """
+    if addr_vn is None or addr_vn.isConstant():
+        return False
+    if space_name(addr_vn) == "ram":
+        return False
+    origin = _trace_backward(addr_vn)
+    return _param_index_of(origin, params) is not None
+
+
+def _output_is_stored(output_vn, ops_raw: list, params: list[tuple]) -> bool:
+    """Whether the alloc output escapes via a STORE to a caller-visible location.
+
+    Returns True only when the traced output is a STORE **value** operand
+    (``inputs[2]``) whose destination **address** roots in a parameter — i.e. the
+    pointer genuinely escapes to somewhere the caller reads.  A store where the
+    output is merely the address base (writing *through* the pointer) or whose
+    destination is a global/static (allocator bookkeeping) does not count, so a
+    debug allocator that records its result is still recognised as a wrapper.
+    """
     if output_vn is None:
         return False
     try:
@@ -219,7 +201,24 @@ def _output_is_stored(output_vn, ops_raw: list) -> bool:
             if not matched:
                 continue
             if mnemonic == "STORE":
-                return True
+                # STORE operands are [space, address, value]. Only the pointer
+                # escaping as the stored *value* to a parameter-rooted address
+                # disqualifies the wrapper.
+                if len(inputs) < 3:
+                    continue
+                value_vn = inputs[2]
+                if value_vn is None or value_vn.isConstant():
+                    continue
+                try:
+                    value_is_output = _varnode_key(value_vn) in traced
+                except Exception:
+                    logger.warning(
+                        "failed to key STORE value in store check", exc_info=True
+                    )
+                    continue
+                if value_is_output and _store_addr_is_param_rooted(inputs[1], params):
+                    return True
+                continue
             if mnemonic in _PASSTHROUGH_OPS:
                 out = op.getOutput()
                 if out is not None:
@@ -331,7 +330,7 @@ def build_wrapper_candidate_from_ops(
         output_vn = op.getOutput()
         if not _output_is_returned(output_vn, ops_raw):
             continue
-        if _output_is_stored(output_vn, ops_raw):
+        if _output_is_stored(output_vn, ops_raw, params):
             continue
 
         call_inputs = op_inputs(op)

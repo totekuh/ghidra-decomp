@@ -14,6 +14,12 @@ ALLOC_MAP_SCHEMA_VERSION = 2
 #   {"index": N}          — single argument at position N is the byte count
 #   {"product": [A, B]}   — two arguments whose product is the byte count
 #   None                  — size is implicit or unknown (strdup, cache allocs)
+#
+# A spec may also carry "out_param": N for allocators that return the buffer
+# through a pointer-to-pointer argument (``os_alloc_mem(ctx, &ptr, size)``,
+# ``posix_memalign(&ptr, align, size)``) rather than as the return value. N is
+# the argument index of the ``&ptr`` parameter; the written pointer is traced
+# forward for stores and forwarding the same way a normal return value is.
 
 DEFAULT_ALLOCATORS: dict[str, dict[str, Any] | None] = {
     # ── Standard libc ───────────────────────────────────────────────────
@@ -22,7 +28,7 @@ DEFAULT_ALLOCATORS: dict[str, dict[str, Any] | None] = {
     "realloc": {"index": 1},
     "reallocarray": {"product": [1, 2]},
     "aligned_alloc": {"index": 1},
-    "posix_memalign": {"index": 2},
+    "posix_memalign": {"index": 2, "out_param": 0},
     "memalign": {"index": 1},
     "pvalloc": {"index": 0},
     "valloc": {"index": 0},
@@ -81,8 +87,8 @@ DEFAULT_ALLOCATORS: dict[str, dict[str, Any] | None] = {
     "dma_alloc_noncoherent": {"index": 1},
     "usb_alloc_coherent": {"index": 1},
     # ── MediaTek / Ralink ───────────────────────────────────────────────
-    "os_alloc_mem": {"index": 2},
-    "os_alloc_mem_suspend": {"index": 2},
+    "os_alloc_mem": {"index": 2, "out_param": 1},
+    "os_alloc_mem_suspend": {"index": 2, "out_param": 1},
     "RtmpOsVmalloc": {"index": 0},
     "AdapterBlockAllocateMemory": {"index": 2},
     "RTMP_AllocateFragPacketBuffer": {"index": 1},
@@ -198,6 +204,17 @@ DEFAULT_ALLOCATORS: dict[str, dict[str, Any] | None] = {
     # ── Rust ────────────────────────────────────────────────────────────
     "__rust_alloc": {"index": 0},
     "__rust_alloc_zeroed": {"index": 0},
+    # ── curl memdebug (lib/memdebug.c; CURLDEBUG builds) ────────────────
+    # Debug allocators with a stable public signature. The real allocation is
+    # an indirect call through the Curl_cmalloc/Curl_ccalloc function pointers
+    # and the pointer carries a 16-byte header, so wrapper detection cannot
+    # resolve them; they are catalogued directly. The size the caller asks for
+    # is the wantedsize argument.
+    "curl_dbg_malloc": {"index": 0},
+    "curl_dbg_calloc": {"product": [0, 1]},
+    "curl_dbg_realloc": {"index": 1},
+    "curl_dbg_strdup": None,
+    "curl_dbg_strndup": {"index": 1},
     # ── OpenSSL ─────────────────────────────────────────────────────────
     "CRYPTO_malloc": {"index": 0},
     "CRYPTO_zalloc": {"index": 0},
@@ -216,6 +233,19 @@ def _validate_allocator_entry(name: str, spec: Any, path: Path) -> None:
             f"{path}: allocator {name!r}: expected null or object, got {type(spec).__name__}"
         )
     keys = set(spec)
+    if "out_param" in keys:
+        out_param = spec["out_param"]
+        if not isinstance(out_param, int) or isinstance(out_param, bool):
+            raise ValueError(
+                f"{path}: allocator {name!r}: 'out_param' must be an int, "
+                f"got {type(out_param).__name__}"
+            )
+        if out_param < 0:
+            raise ValueError(
+                f"{path}: allocator {name!r}: 'out_param' must be non-negative, "
+                f"got {out_param}"
+            )
+        keys = keys - {"out_param"}
     if keys == {"index"}:
         if not isinstance(spec["index"], int) or isinstance(spec["index"], bool):
             raise ValueError(
@@ -243,8 +273,9 @@ def _validate_allocator_entry(name: str, spec: Any, path: Path) -> None:
             )
     else:
         raise ValueError(
-            f"{path}: allocator {name!r}: unknown keys {keys}; "
-            "expected {{'index': N}} or {{'product': [A, B]}} or null"
+            f"{path}: allocator {name!r}: unknown keys {keys}; expected "
+            "{{'index': N}} or {{'product': [A, B]}} (optionally with "
+            "'out_param': N) or null"
         )
 
 

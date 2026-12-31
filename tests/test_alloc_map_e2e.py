@@ -647,7 +647,7 @@ def test_alloc_wrapper_deterministic(tmp_path, ghidra_path, compiled_alloc_fixtu
 
 
 CUSTOM_ALLOC_CONFIG = {
-    "vendor_alloc_3arg": {"index": 2},
+    "vendor_alloc_3arg": {"index": 2, "out_param": 1},
     "vendor_alloc_2arg": {"index": 1},
     "vendor_alloc_1arg": {"index": 0},
 }
@@ -693,6 +693,16 @@ class TestAllocCustomConfig:
         assert len(vendor) == 1
         assert vendor[0]["size"] == 0x400
         assert vendor[0]["size_expr"] == "const"
+
+    def test_3arg_outparam_pointer_traced_to_field(self):
+        """out_param tracing follows the written pointer to a struct-field store."""
+        entries = _entries_for(self.output, "custom_3arg_field")
+        vendor = [e for e in entries if e["callee"] == "vendor_alloc_3arg"]
+        assert len(vendor) == 1
+        assert vendor[0]["size"] == 0x120
+        fields = [s for s in vendor[0]["stores"] if s["kind"] == "field"]
+        assert len(fields) >= 1
+        assert any(s["field_offset"] == 16 for s in fields)
 
 
 @pytest.mark.parametrize("fixture", ALLOC_FIXTURES_CUSTOM[:1], scope="class")

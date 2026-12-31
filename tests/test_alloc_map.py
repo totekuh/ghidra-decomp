@@ -893,6 +893,63 @@ def test_detect_wrapper_copy_chain():
     assert wrapper["size_spec"] == {"index": 0}
 
 
+def test_wrapper_stores_size_through_output_still_detected():
+    """A debug allocator that writes the size to a header (``*p = size``) is a wrapper.
+
+    The alloc output is the STORE *address*, not the stored value, so the pointer
+    does not escape.  Mirrors curl_dbg_malloc's ``*psVar2 = wantedsize``.
+    """
+    param_n = FakeVarnode(0x100, space="register")
+    malloc_target = _callee_addr("malloc", "00406230")
+    alloc_out = FakeVarnode(0x200)
+    call = FakeOp("CALL", alloc_out, [malloc_target, param_n])
+    store = FakeOp("STORE", None, [const(0), alloc_out, param_n])  # *out = size
+    ret = FakeOp("RETURN", None, [const(0), alloc_out])
+
+    _entries, wrapper = _build_wrapper(
+        [call, store, ret], callee_name="malloc", callee_addr="00406230"
+    )
+    assert wrapper is not None
+    assert wrapper["size_spec"] == {"index": 0}
+
+
+def test_wrapper_stores_pointer_to_global_still_detected():
+    """Recording the result pointer in a static/global table does not disqualify.
+
+    The pointer is the STORE value but the destination is ram (allocator
+    bookkeeping, e.g. a debug table), not a caller-visible location.
+    """
+    param_n = FakeVarnode(0x100, space="register")
+    malloc_target = _callee_addr("malloc", "00406230")
+    alloc_out = FakeVarnode(0x200)
+    global_slot = FakeVarnode(0xDEAD, space="ram", addr="0000dead")
+    call = FakeOp("CALL", alloc_out, [malloc_target, param_n])
+    store = FakeOp("STORE", None, [const(0), global_slot, alloc_out])  # table = p
+    ret = FakeOp("RETURN", None, [const(0), alloc_out])
+
+    _entries, wrapper = _build_wrapper(
+        [call, store, ret], callee_name="malloc", callee_addr="00406230"
+    )
+    assert wrapper is not None
+    assert wrapper["size_spec"] == {"index": 0}
+
+
+def test_not_wrapper_pointer_escapes_to_param():
+    """``*out_param = p`` is a genuine escape, so the function is not a wrapper."""
+    param_n = FakeVarnode(0x100, space="register")
+    out_param = FakeVarnode(0x104, space="register")  # the &dest argument
+    malloc_target = _callee_addr("malloc", "00406230")
+    alloc_out = FakeVarnode(0x200)
+    call = FakeOp("CALL", alloc_out, [malloc_target, param_n])
+    store = FakeOp("STORE", None, [const(0), out_param, alloc_out])  # *out_param = p
+    ret = FakeOp("RETURN", None, [const(0), alloc_out])
+
+    _entries, wrapper = _build_wrapper(
+        [call, store, ret], callee_name="malloc", callee_addr="00406230"
+    )
+    assert wrapper is None
+
+
 def _namer_for(ops):
     namer = VarnodeNamer()
     for op in ops:
@@ -1684,6 +1741,138 @@ def test_os_alloc_mem_size_at_arg2():
     assert entries[0]["size_expr"] == "const"
 
 
+# ── out-param allocator tracing (os_alloc_mem(ctx, &ptr, size)) ─────────
+
+
+def _out_param_call(size=512, size_vn=None):
+    """os_alloc_mem CALL with &local (PTRSUB sp-0x34) as the out-param arg."""
+    sp = FakeVarnode(0x10, space="register")
+    argp = FakeVarnode(0x20, space="unique")
+    ptrsub = FakeOp("PTRSUB", argp, [sp, const(0xFFFFFFCC)])  # &local at sp-0x34
+    target = _callee_addr("os_alloc_mem", "00406400")
+    size_arg = size_vn if size_vn is not None else const(size)
+    call = FakeOp("CALL", None, [target, const(0), argp, size_arg])  # out=None
+    return ptrsub, call
+
+
+def test_out_param_pointer_traced_to_field_store():
+    """The pointer written to the out-param is followed to a struct-field store."""
+    ptrsub, call = _out_param_call(size=512)
+    ptr_out = FakeVarnode(-0x34, size=4, space="stack")
+    prior = FakeVarnode(0x30, size=4, space="stack")
+    indirect = FakeOp("INDIRECT", ptr_out, [prior, const(0)])
+    struct_ptr = FakeVarnode(0x40, space="register")
+    field_addr = FakeVarnode(0x41)
+    ptradd = FakeOp("PTRADD", field_addr, [struct_ptr, const(16), const(1)])
+    store = FakeOp("STORE", None, [const(0), field_addr, ptr_out])
+    ops = [ptrsub, call, indirect, ptradd, store]
+
+    hf = fake_high_function(ops)
+    func = fake_func(name="mtk_field_alloc")
+    program = _program_with_function("os_alloc_mem", "00406400")
+    namer = _namer_for(ops)
+    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, ops)
+
+    assert len(entries) == 1
+    e = entries[0]
+    assert e["size"] == 512
+    assert e["size_expr"] == "const"
+    fields = [s for s in e["stores"] if s["kind"] == "field"]
+    assert len(fields) == 1
+    assert fields[0]["field_offset"] == 16
+
+
+def test_out_param_pointer_passed_to_call():
+    """The out-param pointer forwarded to another function is recorded in passed_to."""
+    ptrsub, call = _out_param_call(size=128)
+    ptr_out = FakeVarnode(-0x34, size=4, space="stack")
+    prior = FakeVarnode(0x30, size=4, space="stack")
+    indirect = FakeOp("INDIRECT", ptr_out, [prior, const(0)])
+    consumer = FakeVarnode(0x406500, size=4, space="ram", addr="00406500")
+    consume = FakeOp("CALL", None, [consumer, ptr_out])
+    ops = [ptrsub, call, indirect, consume]
+
+    hf = fake_high_function(ops)
+    func = fake_func(name="mtk_pass_alloc")
+    program = fake_program(
+        functions={
+            "00406400": SimpleNamespace(getName=lambda: "os_alloc_mem"),
+            "00406500": SimpleNamespace(getName=lambda: "RTMPSendPacket"),
+        }
+    )
+    namer = _namer_for(ops)
+    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, ops)
+
+    assert len(entries) == 1
+    passed = entries[0]["returns"]["passed_to"]
+    assert any(p["callee"] == "RTMPSendPacket" for p in passed)
+
+
+def test_out_param_no_indirect_match_leaves_stores_empty():
+    """With no INDIRECT at the out-param offset, size is kept but no edges invented."""
+    ptrsub, call = _out_param_call(size=256)
+    ops = [ptrsub, call]
+
+    hf = fake_high_function(ops)
+    func = fake_func(name="mtk_local_only")
+    program = _program_with_function("os_alloc_mem", "00406400")
+    namer = _namer_for(ops)
+    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, ops)
+
+    assert len(entries) == 1
+    assert entries[0]["size"] == 256
+    assert entries[0]["stores"] == []
+    assert entries[0]["returns"]["passed_to"] == []
+
+
+def test_size_const_through_copy_chain():
+    """A constant size laundered through COPY still resolves to const (Bug 3)."""
+    size_copy = FakeVarnode(0x120, space="register")
+    copy = FakeOp("COPY", size_copy, [const(1500)])
+    target = _callee_addr("os_alloc_mem", "00406400")
+    pad = FakeVarnode(0x100, space="register")
+    ptr = FakeVarnode(0x110, space="register")
+    out = FakeVarnode(0x200)
+    call = FakeOp("CALL", out, [target, pad, ptr, size_copy])
+    ops = [copy, call]
+
+    hf = fake_high_function(ops)
+    func = fake_func(name="mtk_copy_size")
+    program = _program_with_function("os_alloc_mem", "00406400")
+    namer = _namer_for(ops)
+    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, ops)
+
+    assert len(entries) == 1
+    assert entries[0]["size"] == 1500
+    assert entries[0]["size_expr"] == "const"
+
+
+def test_out_param_config_accepted(tmp_path):
+    """A user config may attach out_param to a custom allocator."""
+    config = tmp_path / "c.json"
+    config.write_text(json.dumps({"my_out_alloc": {"index": 2, "out_param": 1}}))
+    result = load_allocators(config)
+    assert result["my_out_alloc"] == {"index": 2, "out_param": 1}
+
+
+def test_out_param_config_rejected_when_not_int(tmp_path):
+    import pytest
+
+    config = tmp_path / "c.json"
+    config.write_text(json.dumps({"bad": {"index": 2, "out_param": "x"}}))
+    with pytest.raises(ValueError, match="out_param"):
+        load_allocators(config)
+
+
+def test_out_param_config_rejected_when_negative(tmp_path):
+    import pytest
+
+    config = tmp_path / "c.json"
+    config.write_text(json.dumps({"bad": {"index": 2, "out_param": -1}}))
+    with pytest.raises(ValueError, match="out_param"):
+        load_allocators(config)
+
+
 def test_heap_alloc_size_at_arg2():
     """HeapAlloc(hHeap, dwFlags, dwBytes) — size is arg index 2."""
     target = _callee_addr("HeapAlloc", "00406500")
@@ -1740,7 +1929,7 @@ def test_load_allocators_merges_custom_config(tmp_path):
 
 def test_catalog_contains_vendor_allocators():
     """Spot-check: vendor allocators added to DEFAULT_ALLOCATORS."""
-    assert DEFAULT_ALLOCATORS["os_alloc_mem"] == {"index": 2}
+    assert DEFAULT_ALLOCATORS["os_alloc_mem"] == {"index": 2, "out_param": 1}
     assert DEFAULT_ALLOCATORS["qdf_mem_malloc"] == {"index": 0}
     assert DEFAULT_ALLOCATORS["osl_malloc"] == {"index": 1}
     assert DEFAULT_ALLOCATORS["pvPortMalloc"] == {"index": 0}

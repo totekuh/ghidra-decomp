@@ -84,6 +84,23 @@ __attribute__((noinline)) void *w3_alloc(size_t n) { return w4_alloc(n); }
 __attribute__((noinline)) void *w2_alloc(size_t n) { return w3_alloc(n); }
 __attribute__((noinline)) void *w1_alloc(size_t n) { return w2_alloc(n); }
 
+/* ── Indirect function-pointer allocator (curl_dbg_malloc shape) ──── */
+/* The inner allocation is CALLIND through a global fnptr — wrapper
+ * detection cannot resolve it. If the function is catalogued by name
+ * it still produces an alloc_map entry with the caller's size. */
+static void *(*g_alloc)(size_t) = malloc;
+
+__attribute__((noinline)) void *fnptr_malloc(size_t n) {
+    return (*g_alloc)(n);
+}
+
+/* Caller of the fnptr allocator */
+__attribute__((noinline)) void use_fnptr(void) {
+    char *buf = fnptr_malloc(300);
+    buf[0] = 'f';
+    g_sink = (unsigned)(size_t)buf;
+}
+
 /* ── NOT wrappers ─────────────────────────────────────────────────── */
 
 /* Calls malloc twice (fallback pattern) — not a simple wrapper */
@@ -198,5 +215,6 @@ void entry(void) {
     use_deep();
     use_two_path();
     use_pick();
+    use_fnptr();
     g_sink = (unsigned)(size_t)c.buf;
 }

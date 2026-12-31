@@ -87,32 +87,28 @@ def build_alloc_entries(
         returned = False
         struct_type: str | None = None
 
-        if output_vn is not None:
+        # Out-param allocators return the buffer through a pointer argument,
+        # not the call output; tracing the status return would record non-buffer
+        # noise edges, so skip it when out_param is set.
+        out_param_idx = (
+            size_spec.get("out_param") if isinstance(size_spec, dict) else None
+        )
+
+        if out_param_idx is None and output_vn is not None:
             output_vn_id = namer.id_for(output_vn)
             struct_type = _extract_struct_type(output_vn)
             stores, p_to, returned = _follow_output(
                 output_vn, ops_raw, namer, program, fm, seq
             )
 
-        # Out-param allocators (``alloc(..., &ptr, ...)``) return the buffer
-        # through a pointer argument, not the call output. Trace that pointer
-        # the same way and merge its forward edges.
-        out_param_idx = (
-            size_spec.get("out_param") if isinstance(size_spec, dict) else None
-        )
         if out_param_idx is not None:
             target = _find_out_param_target(ops_raw, seq, op, out_param_idx)
             if target is not None:
-                t_stores, t_p_to, t_returned = _follow_output(
+                stores, p_to, returned = _follow_output(
                     target, ops_raw, namer, program, fm, seq
                 )
-                stores = stores + t_stores
-                p_to = p_to + t_p_to
-                returned = returned or t_returned
-                if output_vn_id is None:
-                    output_vn_id = namer.id_for(target)
-                if struct_type is None:
-                    struct_type = _extract_struct_type(target)
+                output_vn_id = namer.id_for(target)
+                struct_type = _extract_struct_type(target)
 
         call_seq = -1
         try:

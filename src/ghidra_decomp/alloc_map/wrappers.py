@@ -15,8 +15,6 @@ from .tracing import (
     _varnode_key,
 )
 
-__all__ = ["_PASSTHROUGH_OPS", "_trace_backward"]
-
 
 def _collect_param_varnodes(ops_raw: list) -> list[tuple]:
     """Identify the function's input parameter varnodes from the pcode.

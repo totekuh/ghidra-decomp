@@ -429,6 +429,9 @@ def _out_param_pointee_offset(arg_vn, ptr_size: int) -> int | None:
 
     Handles the argument already being a stack varnode, or a pointer formed by
     ``PTRSUB(sp, const)`` / ``INT_ADD(sp, const)`` (the common ``&local`` shape).
+
+    Limitation: heap-field out-params (``&struct->field``) are not resolved — the
+    address is a heap pointer with no stack-frame offset to match against.
     """
     if arg_vn is None or arg_vn.isConstant():
         return None
@@ -454,6 +457,10 @@ def _find_out_param_target(ops_raw: list, call_index: int, call_op, out_param_id
     stack varnode for that slot.  This matches the out-param's pointee stack
     offset to such an INDIRECT output and returns it, or None when no unambiguous
     match exists (so no spurious forward edges are recorded).
+
+    Only stack-local out-params are supported.  When ``&ptr`` is a heap-field
+    address (``&struct->field``), the pointee has no stack offset and this
+    function returns None — the pointer is not traced.
     """
     inputs = op_inputs(call_op)
     args = inputs[1:]  # inputs[0] is the call target

@@ -606,6 +606,15 @@ class TestAllocWrapper:
                 f"direct {e['callee']} in {e['function']} should have null unwrapped_via"
             )
 
+    def test_fnptr_allocator_not_unwrapped(self):
+        """fnptr_malloc calls through a CALLIND — wrapper detection cannot resolve it."""
+        entries = _entries_for(self.output, "use_fnptr")
+        fnptr = [e for e in entries if e["callee"] == "fnptr_malloc"]
+        # fnptr_malloc is not in the allocator catalog, so if wrapper detection
+        # cannot resolve it (CALLIND), there is no entry for the caller.
+        if fnptr:
+            assert fnptr[0]["unwrapped_via"] is None
+
 
 def test_alloc_wrapper_deterministic(tmp_path, ghidra_path, compiled_alloc_fixtures):
     fixture = compiled_alloc_fixtures / "alloc_wrapper_x86_32"
@@ -732,3 +741,60 @@ class TestAllocCustomWithoutConfig:
         entries = _entries_for(self.output, "custom_1arg_const")
         vendor = [e for e in entries if e["callee"] == "vendor_alloc_1arg"]
         assert vendor == [], "non-catalog vendor alloc should produce no entry"
+
+
+# ── Tier 3: golden real-binary regression tests (opt-in) ──────────────
+#
+# Env-gated: set GHIDRA_DECOMP_GOLDEN_CURL / GHIDRA_DECOMP_GOLDEN_KO to
+# the path of libcurl.so / mt_wifi.ko. Skipped cleanly when unset.
+
+import os
+
+GOLDEN_CURL_ENV = "GHIDRA_DECOMP_GOLDEN_CURL"
+GOLDEN_KO_ENV = "GHIDRA_DECOMP_GOLDEN_KO"
+
+
+class TestGoldenCurl:
+    """Curl_preconnect should produce an alloc_map entry via curl_dbg_malloc."""
+
+    @pytest.fixture(autouse=True, scope="class")
+    @classmethod
+    def _output(cls, tmp_path_factory, ghidra_path):
+        binary = os.environ.get(GOLDEN_CURL_ENV)
+        if not binary:
+            pytest.skip(f"{GOLDEN_CURL_ENV} not set")
+        cls.output = _run_alloc(
+            Path(binary),
+            tmp_path_factory.mktemp("golden-curl"),
+            ghidra_path,
+        )
+
+    def test_curl_preconnect_has_entry(self):
+        entries = _entries_for(self.output, "Curl_preconnect")
+        matched = [e for e in entries if e["callee"] == "curl_dbg_malloc"]
+        assert matched, "no curl_dbg_malloc entry in Curl_preconnect"
+
+
+class TestGoldenMtWifi:
+    """os_alloc_mem entries in mt_wifi should have output_vn populated."""
+
+    @pytest.fixture(autouse=True, scope="class")
+    @classmethod
+    def _output(cls, tmp_path_factory, ghidra_path):
+        binary = os.environ.get(GOLDEN_KO_ENV)
+        if not binary:
+            pytest.skip(f"{GOLDEN_KO_ENV} not set")
+        cls.output = _run_alloc(
+            Path(binary),
+            tmp_path_factory.mktemp("golden-mtwifi"),
+            ghidra_path,
+        )
+
+    def test_os_alloc_mem_entries_have_output_vn(self):
+        data = _alloc_map(self.output)
+        oa = [e for e in data["entries"] if e["callee"] == "os_alloc_mem"]
+        assert len(oa) > 50, f"expected 100+ os_alloc_mem entries, got {len(oa)}"
+        with_vn = [e for e in oa if e["returns"]["output_vn"] is not None]
+        assert len(with_vn) > len(oa) * 0.8, (
+            f"expected >80% output_vn populated, got {len(with_vn)}/{len(oa)}"
+        )

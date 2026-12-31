@@ -259,33 +259,44 @@ ESP-IDF, LiteOS, ThreadX, VxWorks, NuttX, glib, jemalloc, tcmalloc, Windows
 user/kernel, Apple/XNU, C++ mangled, Rust, glibc internals, OpenSSL, SQLite).
 Only catalog-matched functions produce entries — no heuristic guessing. Extend
 the list with `--alloc-map-config` pointing to a JSON file that maps function
-names to size-argument specs.
+names to size-argument specs. A spec may also carry `"out_param": N` for
+allocators that return the buffer through a pointer-to-pointer argument
+(`os_alloc_mem(ctx, &ptr, size)`, `posix_memalign(&ptr, align, size)`) rather
+than the return value. `N` is the argument index of the `&ptr` parameter.
 
 ```json
 {
   "schema_version": 2,
-  "binary": "dnsmasq",
-  "functions_analyzed": 349,
   "entries": [
     {
       "function": "rehash",
-      "entry": "00112200",
+      "function_addr": "00112200",
       "callee": "safe_malloc",
       "callee_addr": "00110640",
+      "call_seq": 12,
       "size": 512,
       "size_expr": "const",
       "size_vn": null,
+      "struct_type": null,
       "unwrapped_via": "safe_malloc -> calloc",
       "stores": [
         {
           "kind": "field",
-          "base_vn": "v12",
+          "base_type": "hashbucket",
           "field_offset": 8,
-          "store_vn": "v7",
-          "seq": 42
+          "field_name": null,
+          "store_seq": 42,
+          "store_vn": "v7"
         }
       ],
-      "forwarded_to": ["process_reply"]
+      "returns": {
+        "output_vn": "v3",
+        "passed_to": [
+          {"callee": "process_reply", "callee_addr": "00113400",
+           "call_seq": 55, "arg_index": 0}
+        ],
+        "returned": false
+      }
     }
   ]
 }
@@ -300,8 +311,11 @@ names to size-argument specs.
   known struct pointer type, the struct name (e.g. `"mwifiex_private"`); `null`
   when the output is untyped or not a struct pointer.
 - **`stores`** — where the allocation result pointer is written: `"field"` (struct
-  field at a fixed offset), `"global"` (known address), or `"array"` (indexed store).
-- **`forwarded_to`** — functions the result pointer is passed to as an argument.
+  field at a fixed offset), `"global"` (known address), or `"unknown"` (computed
+  address). Each store carries `base_type`, `field_offset`, `store_seq` and `store_vn`.
+- **`returns.passed_to`** — functions the result pointer is passed to as an argument,
+  with the callee name, address, call sequence, and argument index.
+- **`returns.returned`** — whether the pointer reaches a RETURN or return register.
 
 ### Stack-local allocations (schema v2)
 

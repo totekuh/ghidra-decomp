@@ -157,7 +157,15 @@ def _classify_store(
     A STORE op has inputs: [space_id, address, value].  The address varnode
     determines the store kind.  When the address was computed by a PTRADD the
     defining op gives the struct base and field offset.
+
+    ``matched_input_index`` is the operand position at which the traced pointer
+    appeared.  Only a match at the value position (2) means the pointer escaped
+    *into* memory; a match at the address position (1) is a write *through* the
+    buffer (``*buf = x``), which is a use of the buffer, not an escape, and must
+    not be recorded as a store edge.
     """
+    if matched_input_index != 2:
+        return None
     inputs = op_inputs(store_op)
     if len(inputs) < 3:
         return None
@@ -384,9 +392,11 @@ def _follow_output(
                             }
                         )
             elif mnemonic == "STORE":
-                store = _classify_store(op, input_matches[0][0], namer, program)
-                if store is not None:
-                    stores.append(store)
+                value_idx = next((i for i, _ in input_matches if i == 2), None)
+                if value_idx is not None:
+                    store = _classify_store(op, value_idx, namer, program)
+                    if store is not None:
+                        stores.append(store)
             elif mnemonic in CALL_OPS:
                 for i, _inp in input_matches:
                     arg_index = i - 1

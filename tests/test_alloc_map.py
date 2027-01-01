@@ -1465,30 +1465,35 @@ def test_broken_callee_address_logs_warning(caplog):
 
 
 def test_broken_ptradd_base_type_logs_warning(caplog):
-    """A STORE via PTRADD with broken getHigh() still produces a field store."""
+    """Escaping the alloc pointer to a field whose base getHigh() is broken still
+    records a field store (base_type None) and logs a warning.
+
+    The alloc pointer is the STORE *value* (a genuine escape); the broken getHigh
+    is on the destination struct base, not the buffer.
+    """
     target = _callee_addr()
     alloc_output = FakeVarnode(0x200)
     call = FakeOp("CALL", alloc_output, [target, const(64)])
 
-    # Route alloc output through PTRADD as base pointer so _follow_output traces it
-    alloc_output.getHigh = lambda: (_ for _ in ()).throw(AttributeError("null high"))
+    # Destination struct pointer whose base-type resolution raises.
+    struct_ptr = FakeVarnode(0x300)
+    struct_ptr.getHigh = lambda: (_ for _ in ()).throw(AttributeError("null high"))
     index_vn = const(8)
     elem_size_vn = const(1)
-    ptradd_out = FakeVarnode(0x400)
-    ptradd = FakeOp("PTRADD", ptradd_out, [alloc_output, index_vn, elem_size_vn])
+    field_addr = FakeVarnode(0x400)
+    ptradd = FakeOp("PTRADD", field_addr, [struct_ptr, index_vn, elem_size_vn])
 
-    store_val = FakeVarnode(0x500)
     space_id = const(0)
-    store = FakeOp("STORE", None, [space_id, ptradd_out, store_val])
+    store = FakeOp("STORE", None, [space_id, field_addr, alloc_output])  # *field = ptr
 
     with caplog.at_level(logging.WARNING, logger="ghidra_decomp.alloc_map.tracing"):
         entries = _build([call, ptradd, store])
 
     assert len(entries) == 1
-    assert len(entries[0]["stores"]) >= 1
     field_stores = [s for s in entries[0]["stores"] if s["kind"] == "field"]
     assert len(field_stores) >= 1
     assert field_stores[0]["base_type"] is None
+    assert field_stores[0]["field_offset"] == 8
     assert any(
         "PTRADD" in r.message and r.levelno >= logging.WARNING for r in caplog.records
     )
@@ -1823,6 +1828,56 @@ def test_out_param_no_indirect_match_leaves_stores_empty():
     assert entries[0]["size"] == 256
     assert entries[0]["stores"] == []
     assert entries[0]["returns"]["passed_to"] == []
+
+
+def test_write_through_allocated_buffer_not_recorded():
+    """A write *into* the buffer (alloc pointer as STORE address) is not a store edge.
+
+    Models the real mt_wifi shape ``*((char*)alloc_ptr + 1) = 0``: the out-param
+    pointer reaches the STORE at the address operand, not the value operand, so it
+    is a use of the buffer, not an escape. 1.7.5 recorded a spurious ``unknown``
+    store here; it must not.
+    """
+    ptrsub, call = _out_param_call(size=256)
+    ptr_out = FakeVarnode(-0x34, size=4, space="stack")
+    prior = FakeVarnode(0x30, size=4, space="stack")
+    indirect = FakeOp("INDIRECT", ptr_out, [prior, const(0)])
+    waddr = FakeVarnode(0x50, space="unique")
+    addop = FakeOp("INT_ADD", waddr, [ptr_out, const(1)])
+    store = FakeOp("STORE", None, [const(0), waddr, const(0)])  # *(ptr+1) = 0
+    ops = [ptrsub, call, indirect, addop, store]
+
+    hf = fake_high_function(ops)
+    func = fake_func(name="mtk_zero_buffer")
+    program = _program_with_function("os_alloc_mem", "00406400")
+    namer = _namer_for(ops)
+    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, ops)
+
+    assert len(entries) == 1
+    assert entries[0]["stores"] == []
+
+
+def test_pointer_stored_as_value_to_unknown_addr_still_recorded():
+    """A genuine escape (pointer at the value operand) is kept even if the address
+    is unclassifiable — the write-through guard must not drop real escapes."""
+    ptrsub, call = _out_param_call(size=256)
+    ptr_out = FakeVarnode(-0x34, size=4, space="stack")
+    prior = FakeVarnode(0x30, size=4, space="stack")
+    indirect = FakeOp("INDIRECT", ptr_out, [prior, const(0)])
+    dest = FakeVarnode(0x60, space="unique")  # no def, not ram/const → unknown kind
+    store = FakeOp("STORE", None, [const(0), dest, ptr_out])  # *dest = ptr
+    ops = [ptrsub, call, indirect, store]
+
+    hf = fake_high_function(ops)
+    func = fake_func(name="mtk_escape_unknown")
+    program = _program_with_function("os_alloc_mem", "00406400")
+    namer = _namer_for(ops)
+    entries = build_alloc_entries(hf, func, program, namer, DEFAULT_ALLOCATORS, ops)
+
+    assert len(entries) == 1
+    assert len(entries[0]["stores"]) == 1
+    assert entries[0]["stores"][0]["kind"] == "unknown"
+    assert entries[0]["stores"][0]["store_vn"] == namer.id_for(ptr_out)
 
 
 def test_size_const_through_copy_chain():

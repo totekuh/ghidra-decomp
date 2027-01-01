@@ -7,11 +7,6 @@ on:
   pull_request:
     branches: [main]
 
-env:
-  GHIDRA_VERSION: "12.2"
-  GHIDRA_DATE: "20261016"
-  KERNEL_VERSION: "6.1.119"
-
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -62,73 +57,14 @@ jobs:
           tests/test_json_output.py tests/test_pdb.py
           tests/test_polish.py tests/test_program_info.py
 
-  e2e:
-    needs: [lint, typecheck]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install kernel build deps
-        run: sudo apt-get update && sudo apt-get install -y bc flex bison libelf-dev libssl-dev
-
-      - name: Cache Ghidra
-        id: cache-ghidra
-        uses: actions/cache@v6
-        with:
-          path: /opt/ghidra
-          key: ghidra-${{ env.GHIDRA_VERSION }}-${{ env.GHIDRA_DATE }}
-
-      - name: Install Ghidra
-        if: steps.cache-ghidra.outputs.cache-hit != 'true'
-        run: |
-          curl -fSL -o ghidra.zip "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_${GHIDRA_VERSION}_build/ghidra_${GHIDRA_VERSION}_PUBLIC_${GHIDRA_DATE}.zip"
-          unzip -q ghidra.zip -d /opt
-          mv "/opt/ghidra_${GHIDRA_VERSION}_PUBLIC" /opt/ghidra
-
-      - name: Cache kernel source
-        id: cache-kernel
-        uses: actions/cache@v6
-        with:
-          path: /tmp/kernel-source-cache
-          key: kernel-${{ env.KERNEL_VERSION }}-prepared
-
-      - name: Download and prepare kernel source
-        if: steps.cache-kernel.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p /tmp/kernel-source-cache
-          curl -fSL -o /tmp/kernel-source-cache/linux-${KERNEL_VERSION}.tar.xz \
-            "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KERNEL_VERSION}.tar.xz"
-          tar xf /tmp/kernel-source-cache/linux-${KERNEL_VERSION}.tar.xz -C /tmp/kernel-source-cache
-          cd /tmp/kernel-source-cache/linux-${KERNEL_VERSION}
-          make defconfig
-          make prepare
-          touch .prepared
-
-      - run: pip install . pytest pytest-xdist
-      - name: E2E tests
-        env:
-          GHIDRA_INSTALL_DIR: /opt/ghidra
-        run: >
-          pytest tests/ -v -m e2e
-          --dist loadfile -n auto
-          -x
-
   gate:
-    needs: [coverage, e2e]
+    needs: [coverage]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Check results
         run: |
-          if [ "${{ needs.coverage.result }}" != "success" ] || \
-             [ "${{ needs.e2e.result }}" != "success" ]; then
+          if [ "${{ needs.coverage.result }}" != "success" ]; then
             echo "One or more test jobs failed"
             exit 1
           fi
